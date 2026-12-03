@@ -1,7 +1,7 @@
 # LoraCraft
 
 A LoRA training workbench: manage datasets, captions, training runs and results in one place.
-SDXL first.
+For SDXL and Anima.
 
 ## What it does
 
@@ -12,8 +12,9 @@ SDXL first.
   tags only) or by a vision LLM (any OpenAI-compatible endpoint, local or hosted), which follows
   instructions and can also write sentences. Results are suggestions you accept or discard; with a
   tag dictionary installed, tags invented by an LLM are flagged or corrected.
-- **Training**: a self-contained SDXL LoRA trainer with plain-language setup, a queue, live progress
-  and preview images after every round.
+- **Training**: a self-contained LoRA trainer for SDXL and Anima, with plain-language setup, a
+  queue, live progress and preview images after every round. LoRAs are saved in kohya's format,
+  which ComfyUI loads for both.
 - **Results**: preview images of every round side by side, pick the best round, export it.
 
 ## Layout
@@ -21,7 +22,7 @@ SDXL first.
 ```
 src/loracraft/
   server/        FastAPI backend: projects, dataset, auto-captioning, run queue
-  trainer/       SDXL LoRA trainer, runs as its own process
+  trainer/       SDXL and Anima LoRA trainer, runs as its own process
   vendor/kohya/  code adapted from kohya-ss/sd-scripts (Apache-2.0)
 web/             Svelte frontend
 tests/
@@ -69,6 +70,20 @@ macOS; on Linux it needs GTK or Qt WebKit from the system packages, see the
 [pywebview documentation](https://pywebview.flowrl.com/guide/installation.html). Closing the window
 does not stop a training run in progress: it carries on, and LoraCraft picks it up when started
 again.
+
+## Models
+
+Point LoraCraft at the folder that holds your models (ComfyUI's `models` folder, or one of its
+subfolders such as `models/checkpoints`: the other ComfyUI folders next to it are then searched as
+well).
+
+- **SDXL**: a single-file checkpoint (`.safetensors`), v-prediction models included.
+- **Anima**: three files, as ComfyUI uses them: the model (`diffusion_models/anima-….safetensors`),
+  the Qwen3-0.6B text encoder (`text_encoders/qwen_3_06b_base.safetensors`) and the Qwen-Image VAE
+  (`vae/qwen_image_vae.safetensors`), all from
+  [circlestone-labs/Anima](https://huggingface.co/circlestone-labs/Anima). The first Anima training
+  also downloads the two tokenizers it needs (a few MB, no weights) from Hugging Face: Qwen3's
+  and T5's. An Anima step at 1024×1024 takes about 2.5 times as long as an SDXL step.
 
 User data (database, images, runs) lives in the per-user data directory, printed at startup:
 `%LOCALAPPDATA%\loracraft` on Windows, `~/Library/Application Support/loracraft` on macOS,

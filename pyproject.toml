@@ -6,7 +6,7 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "src/loracraft/vendor/kohya/LICENSE"]
 authors = [{ name = "An Long" }]
-keywords = ["lora", "sdxl", "stable-diffusion", "training", "dataset"]
+keywords = ["lora", "sdxl", "anima", "stable-diffusion", "training", "dataset"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Web Environment",
