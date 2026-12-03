@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class TrainImage(BaseModel):
@@ -22,8 +22,10 @@ class SamplePrompt(BaseModel):
 
 class TrainConfig(BaseModel):
     # Model
-    base_model: str
-    vae: str | None = None
+    architecture: Literal["sdxl", "anima"] = "sdxl"
+    base_model: str  # SDXL: the checkpoint; Anima: the DiT
+    vae: str | None = None  # SDXL: overrides the checkpoint's; Anima: the Qwen-Image VAE, required
+    text_encoder: str | None = None  # Anima: the Qwen3-0.6B text encoder, required
     prediction_type: Literal["epsilon", "v_prediction"] = "epsilon"
     zero_terminal_snr: bool = False
 
@@ -64,6 +66,12 @@ class TrainConfig(BaseModel):
     scale_weight_norms: float | None = None
 
     # Loss
+    # Anima (rectified flow): how training noise levels are drawn. "sigmoid" is logit-normal around
+    # the middle, scaled by `sigmoid_scale`; "shift" moves it towards noise by `discrete_flow_shift`.
+    timestep_sampling: Literal["sigmoid", "shift", "uniform"] = "sigmoid"
+    sigmoid_scale: float = Field(1.0, gt=0)
+    discrete_flow_shift: float = Field(1.0, gt=0)
+    # SDXL (noise prediction)
     min_snr_gamma: float | None = 5.0
     debiased_estimation: bool = False
     scale_v_pred_loss_like_noise_pred: bool = False
@@ -80,6 +88,15 @@ class TrainConfig(BaseModel):
     save_every_n_epochs: int = Field(1, ge=0)  # 0: only the final epoch
     sample_every_n_epochs: int = Field(1, ge=0)  # 0: only the baseline before training
     sample_prompts: list[SamplePrompt] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _anima_needs_its_parts(self):
+        if self.architecture == "anima":
+            if not self.text_encoder or not self.vae:
+                raise ValueError("Anima needs its text encoder (Qwen3-0.6B) and VAE (Qwen-Image) as well as the model")
+            if self.train_text_encoder:
+                raise ValueError("Training the text encoder is not supported for Anima")
+        return self
 
     def steps_per_epoch(self, num_batches: int) -> int:
         return -(-num_batches // self.gradient_accumulation_steps)

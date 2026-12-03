@@ -59,3 +59,50 @@ def test_loss_weights_stay_finite_with_zero_terminal_snr():
     for v_prediction in (False, True):
         weighted = ktf.apply_snr_weight(torch.ones(3), timesteps, scheduler, 5.0, v_prediction)
         assert torch.isfinite(weighted).all() and (weighted > 0).all()
+
+
+def test_anima_needs_its_text_encoder_and_vae():
+    import pytest
+
+    with pytest.raises(ValueError, match="text encoder"):
+        TrainConfig(architecture="anima", base_model="dit", vae="vae", images=[])
+    config = TrainConfig(architecture="anima", base_model="dit", vae="vae", text_encoder="te", images=[])
+    assert config.architecture == "anima"
+    assert TrainConfig(base_model="x", images=[]).architecture == "sdxl"  # runs made before Anima existed
+
+
+def _tiny_anima():
+    import torch
+
+    from loracraft.vendor.kohya import anima_models
+
+    torch.manual_seed(0)
+    config = anima_models.ANIMA_CONFIG | {"model_channels": 96, "num_heads": 2, "num_blocks": 2, "adaln_lora_dim": 8}
+    config["use_llm_adapter"] = False
+    return anima_models.Anima(**config)
+
+
+def test_anima_predicts_a_latent_of_the_input_shape():
+    import torch
+
+    dit = _tiny_anima()
+    x = torch.randn(2, 16, 1, 12, 8)
+    out = dit(x, torch.tensor([0.3, 0.9]), torch.randn(2, 512, 1024))
+    assert out.shape == x.shape and torch.isfinite(out).all()
+
+
+def test_anima_lora_covers_attention_and_mlp_with_comfyui_names():
+    from loracraft.vendor.kohya.lora import LoRANetwork
+
+    dit = _tiny_anima()
+    network = LoRANetwork(
+        [], dit, lora_dim=4, unet_target_modules=["Block"], exclude=r"adaln_modulation", sai_keys=False
+    )
+    names = {lora.lora_name for lora in network.unet_loras}
+    # ComfyUI maps `lora_unet_` + the weight's path with dots as underscores onto the DiT.
+    weights = {
+        "lora_unet_" + key.removesuffix(".weight").replace(".", "_")
+        for key in dit.state_dict()
+        if key.startswith("blocks.") and (key.endswith("_proj.weight") or ".mlp.layer" in key)
+    }
+    assert names == weights and len(names) == 2 * 10

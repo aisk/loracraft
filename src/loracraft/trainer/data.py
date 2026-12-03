@@ -19,7 +19,7 @@ class Item:
     caption: str
     original_size: tuple[int, int]  # (height, width)
     assignment: BucketAssignment
-    latent_params: torch.Tensor | None = None  # [8, h/8, w/8]: mean and logvar of the VAE posterior
+    latent_params: torch.Tensor | None = None  # what the model family cached for the image, e.g. [C, h/8, w/8]
 
     @property
     def bucket(self) -> tuple[int, int]:
@@ -62,16 +62,17 @@ def prepare_items(config: TrainConfig) -> list[Item]:
 
 
 @torch.no_grad()
-def cache_latents(items: list[Item], vae, device, on_progress=None) -> None:
-    """Encode every image once. Keeps the posterior parameters so each step draws a fresh latent."""
+def cache_latents(items: list[Item], encode, device, on_progress=None) -> None:
+    """Encode every image once, with `encode` taking a [1, 3, H, W] batch in [-1, 1]."""
     for index, item in enumerate(items):
         pixels = _load_cropped(item).unsqueeze(0).to(device, dtype=torch.float32)
-        item.latent_params = vae.encode(pixels).latent_dist.parameters[0].cpu()
+        item.latent_params = encode(pixels)[0].cpu()
         if on_progress:
             on_progress(index + 1, len(items))
 
 
 def sample_latents(parameters: torch.Tensor) -> torch.Tensor:
+    """Draw from VAE posteriors given as [B, 2C, h, w] (mean and logvar)."""
     mean, logvar = parameters.chunk(2, dim=1)
     std = torch.exp(0.5 * logvar.clamp(-30.0, 20.0))
     return mean + std * torch.randn_like(mean)

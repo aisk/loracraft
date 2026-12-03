@@ -18,16 +18,13 @@ from collections import deque
 from pathlib import Path
 
 import torch
-import torch.nn.functional as F
-from diffusers import DDPMScheduler
 from diffusers.optimization import get_scheduler
 
-from ..vendor.kohya import train_functions as ktf
-from ..vendor.kohya.lora import LoRANetwork
-from . import data, sdxl
+from . import data
 from . import device as devices
 from .config import TrainConfig
 from .events import EventSink
+from .family import load_family
 
 DTYPES = {"no": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}
 
@@ -45,21 +42,15 @@ def _build_optimizer(config: TrainConfig, params):
     return torch.optim.AdamW(params, lr=config.unet_lr, weight_decay=config.weight_decay)
 
 
-def _metadata(config: TrainConfig, items, epoch: int, step: int, total_steps: int, started_at: float) -> dict[str, str]:
+def _metadata(
+    config: TrainConfig, family_meta: dict, items, epoch: int, step: int, total_steps: int, started_at: float
+) -> dict[str, str]:
     """kohya-compatible `ss_*` metadata, so other tools can read how the LoRA was trained."""
     base_name = Path(config.base_model).name
     meta = {
         "ss_network_module": "networks.lora",
         "ss_network_dim": config.network_dim,
         "ss_network_alpha": config.network_alpha,
-        "ss_network_args": json.dumps(
-            {
-                k: str(v)
-                for k, v in {"conv_dim": config.conv_dim, "conv_alpha": config.conv_alpha}.items()
-                if v is not None
-            }
-        ),
-        "ss_base_model_version": "sdxl_base_v1-0",
         "ss_v2": False,
         "ss_sd_model_name": base_name,
         "ss_vae_name": Path(config.vae).name if config.vae else None,
@@ -79,20 +70,13 @@ def _metadata(config: TrainConfig, items, epoch: int, step: int, total_steps: in
         "ss_optimizer": config.optimizer,
         "ss_learning_rate": config.unet_lr,
         "ss_unet_lr": config.unet_lr,
-        "ss_text_encoder_lr": config.text_encoder_lr if config.train_text_encoder else None,
         "ss_lr_scheduler": config.lr_scheduler,
         "ss_lr_warmup_steps": config.lr_warmup_steps,
         "ss_max_grad_norm": config.max_grad_norm,
         "ss_scale_weight_norms": config.scale_weight_norms,
-        "ss_min_snr_gamma": config.min_snr_gamma,
-        "ss_debiased_estimation": config.debiased_estimation,
-        "ss_noise_offset": config.noise_offset,
-        "ss_adaptive_noise_scale": config.adaptive_noise_scale,
-        "ss_zero_terminal_snr": config.zero_terminal_snr,
         "ss_shuffle_caption": config.shuffle_caption,
         "ss_keep_tokens": config.keep_tokens,
         "ss_caption_dropout_rate": config.caption_dropout_rate,
-        "ss_max_token_length": config.max_token_chunks * 75,
         "ss_mixed_precision": config.mixed_precision,
         "ss_seed": config.seed,
         "ss_cache_latents": True,
@@ -100,13 +84,11 @@ def _metadata(config: TrainConfig, items, epoch: int, step: int, total_steps: in
         "ss_training_finished_at": time.time(),
         "ss_tag_frequency": json.dumps({"dataset": data.tag_frequency(items)}),
         "modelspec.sai_model_spec": "1.0.0",
-        "modelspec.architecture": "stable-diffusion-xl-v1-base/lora",
-        "modelspec.implementation": "https://github.com/Stability-AI/generative-models",
         "modelspec.title": config.output_name,
-        "modelspec.prediction_type": "v" if config.prediction_type == "v_prediction" else "epsilon",
         "loracraft_version": "0.1.0",
+        **family_meta,
     }
-    return {k: str(v) for k, v in meta.items() if v is not None}
+    return {k: json.dumps(v) if isinstance(v, dict) else str(v) for k, v in meta.items() if v is not None}
 
 
 class StopRequested(Exception):
@@ -160,47 +142,31 @@ def _run(run_dir: Path, config: TrainConfig, events: EventSink, started_at: floa
 
     # --- Models ---
     events.emit("status", phase="loading_model")
-    models = sdxl.load_models(config.base_model, config.vae, weight_dtype)
+    family = load_family(config, weight_dtype, autocast_dtype)
     check_stop()
 
     # --- Data ---
     items = data.prepare_items(config)
     events.emit("status", phase="caching_latents", total=len(items))
-    models.vae.to(device)
+    family.vae.to(device)
 
     def on_cached(done: int, total: int) -> None:
         events.emit("cache", done=done, total=total)
         check_stop()
 
-    data.cache_latents(items, models.vae, device, on_cached)
-    models.vae.to("cpu")
+    data.cache_latents(items, family.encode_latents, device, on_cached)
+    family.vae.to("cpu")
     devices.empty_cache(device)
 
-    models.unet.to(device)
-    for text_encoder in models.text_encoders:
-        text_encoder.to(device)
+    family.to_training(device)
 
     # --- Network ---
-    network = LoRANetwork(
-        models.text_encoders if config.train_text_encoder else [],
-        models.unet,
-        lora_dim=config.network_dim,
-        alpha=config.network_alpha,
-        dropout=config.network_dropout,
-        conv_lora_dim=config.conv_dim,
-        conv_alpha=config.conv_alpha,
-    )
+    network = family.create_network()
     network.apply_to()
     network.to(device, dtype=torch.float32)
 
     if config.gradient_checkpointing:
-        # Diffusers only checkpoints in training mode. The SDXL U-Net has no dropout, so this is safe.
-        models.unet.enable_gradient_checkpointing()
-        models.unet.train()
-        if config.train_text_encoder:
-            for text_encoder in models.text_encoders:
-                text_encoder.gradient_checkpointing_enable()
-                text_encoder.train()
+        family.enable_gradient_checkpointing()
 
     params = network.prepare_optimizer_params(
         config.text_encoder_lr if config.train_text_encoder else None, config.unet_lr
@@ -218,21 +184,6 @@ def _run(run_dir: Path, config: TrainConfig, events: EventSink, started_at: floa
         num_training_steps=total_steps,
     )
     scaler = torch.amp.GradScaler(device.type, enabled=config.mixed_precision == "fp16")
-
-    noise_scheduler = DDPMScheduler(
-        beta_start=0.00085,
-        beta_end=0.012,
-        beta_schedule="scaled_linear",
-        num_train_timesteps=1000,
-        clip_sample=False,
-    )
-    # Same order as kohya: the SNR table for loss weighting is taken before the zero-terminal-SNR
-    # fix. Computing it afterwards gives SNR 0 at the last timestep (NaN weights with epsilon
-    # prediction) and far smaller high-noise weights than every kohya-trained v-pred LoRA uses.
-    ktf.prepare_scheduler_for_custom_training(noise_scheduler, device)
-    if config.zero_terminal_snr:
-        ktf.fix_noise_scheduler_betas_for_zero_terminal_snr(noise_scheduler)
-    v_prediction = config.prediction_type == "v_prediction"
 
     # --- Where to start: at the beginning, or where an earlier trainer on this run left off ---
     step = 0
@@ -288,7 +239,8 @@ def _run(run_dir: Path, config: TrainConfig, events: EventSink, started_at: floa
 
     def save_checkpoint(epoch: int, step: int) -> None:
         path = checkpoint_dir / f"{config.output_name}-{epoch:06d}.safetensors"
-        network.save_weights(str(path), torch.float16, _metadata(config, items, epoch, step, total_steps, started_at))
+        metadata = _metadata(config, family.metadata(), items, epoch, step, total_steps, started_at)
+        network.save_weights(str(path), torch.float16, metadata)
         events.emit("checkpoint", epoch=epoch, step=step, path=str(path))
 
     def generate_samples(epoch: int, step: int) -> None:
@@ -296,30 +248,16 @@ def _run(run_dir: Path, config: TrainConfig, events: EventSink, started_at: floa
             return
         events.emit("status", phase="sampling", epoch=epoch)
         network.eval()
-        models.vae.to(device)
-        models.vae.enable_tiling()
+        family.vae.to(device)
+        family.vae.enable_tiling()
         for index, sp in enumerate(config.sample_prompts):
             path = sample_dir / f"e{epoch:03d}_p{index:02d}.png"
             if path.exists():
                 continue  # made before this run was stopped and resumed
             check_stop(step)
-            image = sdxl.sample_image(
-                models,
-                sp.prompt,
-                sp.negative_prompt,
-                sp.width,
-                sp.height,
-                sp.steps,
-                sp.cfg_scale,
-                sp.seed,
-                config.prediction_type,
-                config.zero_terminal_snr,
-                autocast_dtype,
-                config.max_token_chunks,
-            )
-            image.save(path)
+            family.sample(sp).save(path)
             events.emit("sample", epoch=epoch, step=step, prompt_index=index, path=str(path))
-        models.vae.to("cpu")
+        family.vae.to("cpu")
         devices.empty_cache(device)
         network.train()
 
@@ -347,47 +285,8 @@ def _run(run_dir: Path, config: TrainConfig, events: EventSink, started_at: floa
                 save_state(epoch, batch_index)
                 raise StopRequested(step)
 
-            latents = data.sample_latents(torch.stack([item.latent_params for item in batch])).to(device)
-            latents = latents * sdxl.VAE_SCALING_FACTOR
-
-            noise = torch.randn_like(latents)
-            if config.noise_offset:
-                noise = ktf.apply_noise_offset(latents, noise, config.noise_offset, config.adaptive_noise_scale)
-
-            timesteps = torch.randint(0, noise_scheduler.config.num_train_timesteps, (len(batch),), device=device)
-            noisy_latents = noise_scheduler.add_noise(latents, noise, timesteps)
-            if config.gradient_checkpointing:
-                noisy_latents.requires_grad_(True)
-
             captions = [data.process_caption(item.caption, config, rng) for item in batch]
-
-            with devices.autocast(device, autocast_dtype):
-                with torch.set_grad_enabled(config.train_text_encoder):
-                    embeds, pooled = sdxl.encode_prompts(models, captions, config.max_token_chunks)
-                time_ids = torch.cat(
-                    [
-                        sdxl.make_time_ids(
-                            item.original_size, item.crop_top_left, item.bucket[::-1], device, embeds.dtype
-                        )
-                        for item in batch
-                    ]
-                )
-                pred = models.unet(
-                    noisy_latents.to(weight_dtype),
-                    timesteps,
-                    encoder_hidden_states=embeds,
-                    added_cond_kwargs={"text_embeds": pooled, "time_ids": time_ids},
-                ).sample
-
-            target = noise_scheduler.get_velocity(latents, noise, timesteps) if v_prediction else noise
-            loss = F.mse_loss(pred.float(), target.float(), reduction="none").mean([1, 2, 3])
-            if config.min_snr_gamma:
-                loss = ktf.apply_snr_weight(loss, timesteps, noise_scheduler, config.min_snr_gamma, v_prediction)
-            if config.scale_v_pred_loss_like_noise_pred and v_prediction:
-                loss = ktf.scale_v_prediction_loss_like_noise_prediction(loss, timesteps, noise_scheduler)
-            if config.debiased_estimation:
-                loss = ktf.apply_debiased_estimation(loss, timesteps, noise_scheduler, v_prediction)
-            loss = loss.mean()
+            loss = family.loss(batch, captions, device).mean()
 
             if not math.isfinite(loss.item()):
                 raise RuntimeError(f"Loss became {loss.item()} at step {step + 1}; try a lower learning rate or bf16.")

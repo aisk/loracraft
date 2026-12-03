@@ -7,6 +7,7 @@
 
 import logging
 import math
+import re
 from typing import List, Optional
 
 import torch
@@ -133,13 +134,19 @@ class LoRANetwork(torch.nn.Module):
         module_dropout: Optional[float] = None,
         conv_lora_dim: Optional[int] = None,
         conv_alpha: Optional[float] = None,
+        unet_target_modules: Optional[List[str]] = None,
+        exclude: Optional[str] = None,
+        sai_keys: bool = True,
     ) -> None:
         """
-        SDXL LoRA network.
+        SDXL LoRA network, or with `unet_target_modules` one for another denoiser (e.g. Anima's DiT).
         `text_encoders` is [text_encoder_1, text_encoder_2], or an empty list to train the U-Net only.
         Set `conv_lora_dim` to also apply LoRA to Conv2d layers with kernel size 3x3.
+        `exclude` is a regex on the dotted module path: matching layers get no LoRA.
+        `sai_keys` renames SDXL U-Net keys from Diffusers to SAI naming on save.
         """
         super().__init__()
+        self.sai_keys = sai_keys
         self.multiplier = multiplier
 
         self.lora_dim = lora_dim
@@ -160,6 +167,8 @@ class LoRANetwork(torch.nn.Module):
                         is_conv2d = child_module.__class__.__name__ == "Conv2d"
                         is_conv2d_1x1 = is_conv2d and child_module.kernel_size == (1, 1)
 
+                        if exclude is not None and re.search(exclude, name + "." + child_name):
+                            continue
                         if is_linear or is_conv2d:
                             lora_name = prefix + "." + name + "." + child_name
                             lora_name = lora_name.replace(".", "_")
@@ -196,7 +205,7 @@ class LoRANetwork(torch.nn.Module):
         logger.info("create LoRA for Text Encoder: %d modules.", len(self.text_encoder_loras))
 
         # extend U-Net target modules if conv2d 3x3 is enabled
-        target_modules = list(self.UNET_TARGET_REPLACE_MODULE)
+        target_modules = list(unet_target_modules or self.UNET_TARGET_REPLACE_MODULE)
         if self.conv_lora_dim is not None:
             target_modules += self.UNET_TARGET_REPLACE_MODULE_CONV2D_3X3
 
@@ -253,7 +262,8 @@ class LoRANetwork(torch.nn.Module):
         for key, v in self.state_dict().items():
             v = v.detach().clone().to("cpu")
             state_dict[key] = v.to(dtype) if dtype is not None else v
-        state_dict = convert_diffusers_to_sai(state_dict)
+        if self.sai_keys:
+            state_dict = convert_diffusers_to_sai(state_dict)
 
         # Precalculate model hashes to save time on indexing
         model_hash, legacy_hash = precalculate_safetensors_hashes(state_dict, metadata)

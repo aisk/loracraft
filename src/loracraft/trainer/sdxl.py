@@ -3,9 +3,20 @@
 from dataclasses import dataclass
 
 import torch
-from diffusers import AutoencoderKL, EulerDiscreteScheduler, StableDiffusionXLPipeline, UNet2DConditionModel
+import torch.nn.functional as F
+from diffusers import (
+    AutoencoderKL,
+    DDPMScheduler,
+    EulerDiscreteScheduler,
+    StableDiffusionXLPipeline,
+    UNet2DConditionModel,
+)
 from transformers import CLIPTextModelWithProjection, CLIPTokenizer
 
+from ..vendor.kohya import train_functions as ktf
+from ..vendor.kohya.lora import LoRANetwork
+from . import data
+from .config import SamplePrompt, TrainConfig
 from .device import autocast
 
 CHUNK_TOKENS = 75
@@ -133,3 +144,135 @@ def sample_image(
     image = (image[0].clamp(-1, 1) + 1) / 2
     array = (image.permute(1, 2, 0).cpu().numpy() * 255).round().astype("uint8")
     return Image.fromarray(array)
+
+
+class SdxlFamily:
+    """SDXL training: noise (or v) prediction on DDPM timesteps, with kohya's loss weightings."""
+
+    def __init__(self, config: TrainConfig, weight_dtype: torch.dtype, autocast_dtype: torch.dtype | None):
+        self.config = config
+        self.weight_dtype = weight_dtype
+        self.autocast_dtype = autocast_dtype
+        self.models = load_models(config.base_model, config.vae, weight_dtype)
+        self.vae = self.models.vae
+        self.v_prediction = config.prediction_type == "v_prediction"
+        self.noise_scheduler = DDPMScheduler(
+            beta_start=0.00085,
+            beta_end=0.012,
+            beta_schedule="scaled_linear",
+            num_train_timesteps=1000,
+            clip_sample=False,
+        )
+
+    def encode_latents(self, pixels: torch.Tensor) -> torch.Tensor:
+        # The posterior's parameters (mean and logvar), so that each step draws a fresh latent.
+        return self.vae.encode(pixels).latent_dist.parameters
+
+    def to_training(self, device: torch.device) -> None:
+        self.models.unet.to(device)
+        for text_encoder in self.models.text_encoders:
+            text_encoder.to(device)
+        # Same order as kohya: the SNR table for loss weighting is taken before the zero-terminal-SNR
+        # fix. Computing it afterwards gives SNR 0 at the last timestep (NaN weights with epsilon
+        # prediction) and far smaller high-noise weights than every kohya-trained v-pred LoRA uses.
+        ktf.prepare_scheduler_for_custom_training(self.noise_scheduler, device)
+        if self.config.zero_terminal_snr:
+            ktf.fix_noise_scheduler_betas_for_zero_terminal_snr(self.noise_scheduler)
+
+    def create_network(self) -> LoRANetwork:
+        config = self.config
+        return LoRANetwork(
+            self.models.text_encoders if config.train_text_encoder else [],
+            self.models.unet,
+            lora_dim=config.network_dim,
+            alpha=config.network_alpha,
+            dropout=config.network_dropout,
+            conv_lora_dim=config.conv_dim,
+            conv_alpha=config.conv_alpha,
+        )
+
+    def enable_gradient_checkpointing(self) -> None:
+        # Diffusers only checkpoints in training mode. The SDXL U-Net has no dropout, so this is safe.
+        self.models.unet.enable_gradient_checkpointing()
+        self.models.unet.train()
+        if self.config.train_text_encoder:
+            for text_encoder in self.models.text_encoders:
+                text_encoder.gradient_checkpointing_enable()
+                text_encoder.train()
+
+    def loss(self, batch: list[data.Item], captions: list[str], device: torch.device) -> torch.Tensor:
+        config, scheduler = self.config, self.noise_scheduler
+        latents = data.sample_latents(torch.stack([item.latent_params for item in batch])).to(device)
+        latents = latents * VAE_SCALING_FACTOR
+
+        noise = torch.randn_like(latents)
+        if config.noise_offset:
+            noise = ktf.apply_noise_offset(latents, noise, config.noise_offset, config.adaptive_noise_scale)
+
+        timesteps = torch.randint(0, scheduler.config.num_train_timesteps, (len(batch),), device=device)
+        noisy_latents = scheduler.add_noise(latents, noise, timesteps)
+        if config.gradient_checkpointing:
+            noisy_latents.requires_grad_(True)
+
+        with autocast(device, self.autocast_dtype):
+            with torch.set_grad_enabled(config.train_text_encoder):
+                embeds, pooled = encode_prompts(self.models, captions, config.max_token_chunks)
+            time_ids = torch.cat(
+                [
+                    make_time_ids(item.original_size, item.crop_top_left, item.bucket[::-1], device, embeds.dtype)
+                    for item in batch
+                ]
+            )
+            pred = self.models.unet(
+                noisy_latents.to(self.weight_dtype),
+                timesteps,
+                encoder_hidden_states=embeds,
+                added_cond_kwargs={"text_embeds": pooled, "time_ids": time_ids},
+            ).sample
+
+        target = scheduler.get_velocity(latents, noise, timesteps) if self.v_prediction else noise
+        loss = F.mse_loss(pred.float(), target.float(), reduction="none").mean([1, 2, 3])
+        if config.min_snr_gamma:
+            loss = ktf.apply_snr_weight(loss, timesteps, scheduler, config.min_snr_gamma, self.v_prediction)
+        if config.scale_v_pred_loss_like_noise_pred and self.v_prediction:
+            loss = ktf.scale_v_prediction_loss_like_noise_prediction(loss, timesteps, scheduler)
+        if config.debiased_estimation:
+            loss = ktf.apply_debiased_estimation(loss, timesteps, scheduler, self.v_prediction)
+        return loss
+
+    def sample(self, prompt: SamplePrompt):
+        return sample_image(
+            self.models,
+            prompt.prompt,
+            prompt.negative_prompt,
+            prompt.width,
+            prompt.height,
+            prompt.steps,
+            prompt.cfg_scale,
+            prompt.seed,
+            self.config.prediction_type,
+            self.config.zero_terminal_snr,
+            self.autocast_dtype,
+            self.config.max_token_chunks,
+        )
+
+    def metadata(self) -> dict:
+        config = self.config
+        return {
+            "ss_network_args": {
+                k: str(v)
+                for k, v in {"conv_dim": config.conv_dim, "conv_alpha": config.conv_alpha}.items()
+                if v is not None
+            },
+            "ss_base_model_version": "sdxl_base_v1-0",
+            "ss_text_encoder_lr": config.text_encoder_lr if config.train_text_encoder else None,
+            "ss_min_snr_gamma": config.min_snr_gamma,
+            "ss_debiased_estimation": config.debiased_estimation,
+            "ss_noise_offset": config.noise_offset,
+            "ss_adaptive_noise_scale": config.adaptive_noise_scale,
+            "ss_zero_terminal_snr": config.zero_terminal_snr,
+            "ss_max_token_length": config.max_token_chunks * 75,
+            "modelspec.architecture": "stable-diffusion-xl-v1-base/lora",
+            "modelspec.implementation": "https://github.com/Stability-AI/generative-models",
+            "modelspec.prediction_type": "v" if config.prediction_type == "v_prediction" else "epsilon",
+        }
