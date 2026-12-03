@@ -138,7 +138,60 @@ def test_impossible_settings_are_refused_when_the_run_is_created(client, run):
 
 def test_damaged_checkpoint_is_not_listed_and_does_not_break_the_list(client, tmp_path):
     (tmp_path / "damaged.safetensors").write_bytes(struct.pack("<Q", 2**62) + b"x" * 100)
-    assert system.inspect_checkpoint(tmp_path / "damaged.safetensors")["is_sdxl"] is False
+    assert system.inspect_checkpoint(tmp_path / "damaged.safetensors")["kind"] is None
+
+
+def fake_safetensors(path, tensors: dict[str, list[int]]) -> None:
+    """A file with only a header: enough for model discovery, which never reads the weights."""
+    header = json.dumps({k: {"dtype": "BF16", "shape": v, "data_offsets": [0, 0]} for k, v in tensors.items()})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(struct.pack("<Q", len(header)) + header.encode())
+
+
+def test_comfyui_folders_next_to_a_configured_one_are_searched_for_anima(client, tmp_path):
+    models = tmp_path / "ComfyUI" / "models"
+    fake_safetensors(models / "checkpoints" / "xl.safetensors", {"conditioner.embedders.1.model.ln_final.weight": [1]})
+    fake_safetensors(
+        models / "diffusion_models" / "anima.safetensors",
+        {
+            "net.blocks.0.self_attn.q_proj.weight": [2048, 2048],
+            "net.llm_adapter.out_proj.weight": [1024, 1024],
+        },
+    )
+    fake_safetensors(
+        models / "text_encoders" / "qwen.safetensors",
+        {"model.embed_tokens.weight": [151936, 1024], "model.layers.27.mlp.up_proj.weight": [3072, 1024]},
+    )
+    fake_safetensors(
+        models / "vae" / "qwen_image_vae.safetensors",
+        {"conv1.weight": [32, 32, 1, 1, 1], "decoder.middle.0.residual.0.gamma": [384, 1, 1, 1]},
+    )
+    # Not what Anima uses: a 64-channel VAE, and a LoRA for Anima
+    fake_safetensors(
+        models / "vae" / "other.safetensors",
+        {"conv1.weight": [128, 128, 1, 1, 1], "decoder.middle.0.residual.0.gamma": [1152, 1, 1, 1]},
+    )
+    fake_safetensors(
+        models / "loras" / "lora.safetensors",
+        {"diffusion_model.blocks.0.self_attn.q_proj.lora_A.weight": [32, 2048]},
+    )
+
+    settings = client.get("/api/settings").json()
+    client.put("/api/settings", json=settings | {"model_dirs": [str(models / "checkpoints")]})
+    found = client.get("/api/models").json()
+    assert [(m["name"], m["architecture"]) for m in found["models"]] == [("xl", "sdxl"), ("anima", "anima")]
+    assert [m["name"] for m in found["text_encoders"]] == ["qwen"]
+    assert [m["name"] for m in found["vaes"]] == ["qwen_image_vae"]
+
+
+def test_an_anima_run_needs_its_text_encoder_and_vae(client, run, tmp_path):
+    config = {"architecture": "anima", "base_model": run["config"]["base_model"], "vae": str(tmp_path / "missing")}
+    response = client.post(f"/api/projects/{run['project_id']}/runs", json={"config": config})
+    assert response.status_code == 422
+
+    config["text_encoder"] = run["config"]["base_model"]
+    response = client.post(f"/api/projects/{run['project_id']}/runs", json={"config": config})
+    assert response.status_code == 400 and "VAE" in response.json()["detail"]
 
 
 def test_only_local_pages_may_use_the_api(client):

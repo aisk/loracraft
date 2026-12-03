@@ -106,31 +106,100 @@ def read_safetensors_header(path: Path) -> dict:
         return json.loads(f.read(length))
 
 
-def inspect_checkpoint(path: Path) -> dict:
-    """Decide whether a file is an SDXL checkpoint and whether it is a v-prediction model."""
+def _shape(header: dict, key: str) -> list[int] | None:
+    entry = header.get(key)
+    return entry.get("shape") if isinstance(entry, dict) else None
+
+
+def classify(header: dict) -> str | None:
+    """What a .safetensors file holds, from its tensor names and shapes.
+
+    "sdxl": an SDXL checkpoint. "anima": an Anima DiT (with its LLM adapter). "qwen3_06b": the
+    Qwen3-0.6B text encoder Anima uses. "qwen_image_vae": the 16-channel Qwen-Image VAE (the Wan
+    2.1 architecture) Anima uses. None: anything else, LoRAs included.
+    """
+    keys = header.keys()
+    # SDXL has a second text encoder under conditioner.embedders.1.
+    if any(k.startswith("conditioner.embedders.1.") for k in keys):
+        return "sdxl"
+    if any(k.endswith("llm_adapter.out_proj.weight") for k in keys) and any(
+        k.endswith("blocks.0.self_attn.q_proj.weight") for k in keys
+    ):
+        return "anima"
+    for prefix in ("model.", ""):
+        if (
+            _shape(header, f"{prefix}embed_tokens.weight") == [151936, 1024]
+            and f"{prefix}layers.27.mlp.up_proj.weight" in keys
+        ):
+            return "qwen3_06b"
+    if _shape(header, "conv1.weight") == [32, 32, 1, 1, 1] and "decoder.middle.0.residual.0.gamma" in keys:
+        return "qwen_image_vae"
+    return None
+
+
+@functools.lru_cache(maxsize=4096)
+def _inspect(path: str, mtime_ns: int, size: int) -> dict:
     try:
-        header = read_safetensors_header(path)
+        header = read_safetensors_header(Path(path))
     except (OSError, ValueError, struct.error):
-        return {"is_sdxl": False, "v_prediction": False, "zero_terminal_snr": False}
-    # SDXL has a second text encoder under conditioner.embedders.1; v-pred models carry marker keys.
-    is_sdxl = any(k.startswith("conditioner.embedders.1.") for k in header)
-    return {"is_sdxl": is_sdxl, "v_prediction": "v_pred" in header, "zero_terminal_snr": "ztsnr" in header}
+        return {"kind": None, "v_prediction": False, "zero_terminal_snr": False}
+    # v-pred SDXL models carry marker keys.
+    return {"kind": classify(header), "v_prediction": "v_pred" in header, "zero_terminal_snr": "ztsnr" in header}
+
+
+def inspect_checkpoint(path: Path) -> dict:
+    """What a model file is (see `classify`), and for SDXL whether it is a v-prediction model."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return {"kind": None, "v_prediction": False, "zero_terminal_snr": False}
+    return _inspect(str(path), stat.st_mtime_ns, stat.st_size)
+
+
+# ComfyUI's model folders. A configured folder that is one of them brings its siblings along, so
+# that pointing at `models/checkpoints` also finds an Anima model, text encoder and VAE.
+COMFYUI_FOLDERS = ("checkpoints", "diffusion_models", "unet", "text_encoders", "clip", "vae")
+
+
+def search_roots(model_dirs: list[str]) -> tuple[list[Path], list[str]]:
+    """Folders to scan for models, and the configured ones that do not exist."""
+    roots: list[Path] = []
+    missing = []
+    for directory in model_dirs:
+        root = Path(directory)
+        if not root.is_dir():
+            missing.append(directory)
+            continue
+        candidates = [root]
+        if root.name.lower() in COMFYUI_FOLDERS:
+            candidates += [root.parent / name for name in COMFYUI_FOLDERS]
+        for candidate in candidates:
+            if candidate.is_dir() and candidate not in roots:
+                roots.append(candidate)
+    return roots, missing
 
 
 @router.get("/models")
 def list_models(conn: sqlite3.Connection = Depends(db.get_db)):
-    """SDXL checkpoints found in the configured model folders."""
-    models = []
-    missing_dirs = []
-    for directory in load_settings(conn).model_dirs:
-        root = Path(directory)
-        if not root.is_dir():
-            missing_dirs.append(directory)
-            continue
+    """Base models found in the configured model folders, and the text encoders and VAEs Anima needs."""
+    found: dict[str, list[dict]] = {"models": [], "text_encoders": [], "vaes": []}
+    lists = {"sdxl": "models", "anima": "models", "qwen3_06b": "text_encoders", "qwen_image_vae": "vaes"}
+    roots, missing_dirs = search_roots(load_settings(conn).model_dirs)
+    seen = set()
+    for root in roots:
         for file in sorted(root.rglob("*.safetensors")):
+            if file.resolve() in seen:
+                continue  # also under another folder that is scanned
+            seen.add(file.resolve())
             info = inspect_checkpoint(file)
-            if info["is_sdxl"]:
-                models.append(
-                    {"path": str(file), "name": file.stem, "size_gb": round(file.stat().st_size / 2**30, 2), **info}
-                )
-    return {"models": models, "missing_dirs": missing_dirs}
+            if info["kind"] not in lists:
+                continue
+            entry = {"path": str(file), "name": file.stem, "size_gb": round(file.stat().st_size / 2**30, 2)}
+            if info["kind"] in ("sdxl", "anima"):
+                entry |= {
+                    "architecture": info["kind"],
+                    "v_prediction": info["v_prediction"],
+                    "zero_terminal_snr": info["zero_terminal_snr"],
+                }
+            found[lists[info["kind"]]].append(entry)
+    return found | {"missing_dirs": missing_dirs}
