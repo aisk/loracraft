@@ -101,9 +101,18 @@ export interface SamplePrompt {
   seed: number
 }
 
+export type Architecture = 'sdxl' | 'anima'
+
 /** TrainConfig without the dataset snapshot. Mirrors src/loracraft/trainer/config.py. */
 export interface TrainSettings {
+  /** Absent in runs made before Anima was supported: those are SDXL. */
+  architecture?: Architecture
+  /** SDXL: the checkpoint. Anima: the DiT. */
   base_model: string
+  /** Anima: the Qwen3-0.6B text encoder. */
+  text_encoder?: string | null
+  /** SDXL: overrides the checkpoint's own (not offered in the UI). Anima: the Qwen-Image VAE. */
+  vae?: string | null
   prediction_type: 'epsilon' | 'v_prediction'
   zero_terminal_snr: boolean
   output_name: string
@@ -179,12 +188,24 @@ export interface TrainerStatus {
   python: string
 }
 
-export interface BaseModel {
+export interface ModelFile {
   path: string
   name: string
   size_gb: number
+}
+
+export interface BaseModel extends ModelFile {
+  architecture: Architecture
   v_prediction: boolean
   zero_terminal_snr: boolean
+}
+
+/** What the model folders hold: base models, and the text encoders and VAEs Anima needs. */
+export interface ModelFiles {
+  models: BaseModel[]
+  text_encoders: ModelFile[]
+  vaes: ModelFile[]
+  missing_dirs: string[]
 }
 
 export interface Settings {
@@ -211,7 +232,7 @@ export const runApi = {
   exportCheckpoint: (runId: number, checkpoint: string) =>
     request<{ path: string }>(`/runs/${runId}/export`, json('POST', { checkpoint })),
 
-  models: () => request<{ models: BaseModel[]; missing_dirs: string[] }>('/models'),
+  models: () => request<ModelFiles>('/models'),
   trainer: () => request<TrainerStatus>('/trainer'),
   getSettings: () => request<Settings>('/settings'),
   putSettings: (settings: Settings) => request<Settings>('/settings', json('PUT', settings)),
