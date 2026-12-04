@@ -1,0 +1,43 @@
+name: CI
+
+# Lint and tests for the Python package and the web UI. The release workflow runs this too, so a
+# tag that fails here is not published.
+#
+# uv.lock is resolved for Windows only (see [tool.uv] in pyproject.toml), so the Python job does
+# not sync it: it installs the CPU build of torch and the package's own requirements instead,
+# ignoring [tool.uv.sources], which point torch at the ROCm index. Versions therefore follow the
+# requirements rather than the lock; ruff and pytest are pinned to the locked versions.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+      - run: uv venv --python 3.12
+      - name: Install the CPU build of PyTorch
+        run: uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+      - name: Install the package and the dev tools
+        run: uv pip install --no-sources -e . pytest==9.2.0 ruff==0.17.4
+      - run: .venv/bin/ruff check .
+      - run: .venv/bin/ruff format --check .
+      - run: .venv/bin/python -m pytest
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Check, test and build the web UI
+        working-directory: web
+        run: npm ci && npm run check && npm test && npm run build
