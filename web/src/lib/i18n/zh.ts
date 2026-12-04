@@ -334,9 +334,9 @@ const zh = {
     // Anima: which noise levels training dwells on.
     timesteps: '训练侧重',
     timestepModes: {
-      sigmoid: '均衡（以中等噪声为主）',
-      shift: '偏重构图和整体形状（多练高噪声）',
-      uniform: '各噪声程度平均',
+      sigmoid: '均衡',
+      shift: '偏重构图',
+      uniform: '平均',
     },
     sigmoidScale: '分布宽度',
     flowShift: '偏移强度',

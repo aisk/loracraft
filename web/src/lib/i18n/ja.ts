@@ -344,9 +344,9 @@ const ja: Messages = {
     // Anima: which noise levels training dwells on.
     timesteps: '学習の重点',
     timestepModes: {
-      sigmoid: 'バランス（中程度のノイズ中心）',
-      shift: '構図と全体の形を重視（高ノイズ多め）',
-      uniform: 'ノイズ量を均等に',
+      sigmoid: 'バランス',
+      shift: '構図重視',
+      uniform: '均等',
     },
     sigmoidScale: '分布の広さ',
     flowShift: 'シフトの強さ',

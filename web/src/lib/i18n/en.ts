@@ -364,9 +364,9 @@ const en: Messages = {
     // Anima: which noise levels training dwells on.
     timesteps: 'Training focus',
     timestepModes: {
-      sigmoid: 'Balanced (mostly mid noise)',
-      shift: 'Composition and overall shapes (more high noise)',
-      uniform: 'Even across noise levels',
+      sigmoid: 'Balanced',
+      shift: 'Composition',
+      uniform: 'Even',
     },
     sigmoidScale: 'Spread',
     flowShift: 'Shift strength',
