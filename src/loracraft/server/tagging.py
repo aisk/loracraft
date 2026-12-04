@@ -6,6 +6,7 @@ completions endpoint works: hosted APIs, OpenRouter, or a local server such as O
 """
 
 import base64
+import contextlib
 import csv
 import difflib
 import io
@@ -272,21 +273,22 @@ def _run_job_inner(job: Job, project_id: int, image_ids: list[int], profile: Tag
         def on_download(progress: float) -> None:
             job.download = progress
 
-        try:
-            tagger = local_tagger.Tagger(settings.tagger_local_model, on_download)
-        except Exception as error:
-            raise ValueError(f"Could not load the tagger {settings.tagger_local_model}: {error}") from error
-        finally:
-            job.preparing = False
-        # One image at a time: the model already uses every core.
-        _suggest_all(
-            job,
-            images,
-            lambda row: build_local_suggestion(tagger.tag(image_path(row), profile.threshold), profile, trigger),
-            source=settings.tagger_local_model,
-            goal=profile.goal,
-            workers=1,
-        )
+        with contextlib.ExitStack() as stack:
+            try:
+                tagger = stack.enter_context(local_tagger.loaded(settings.tagger_local_model, on_download))
+            except Exception as error:
+                raise ValueError(f"Could not load the tagger {settings.tagger_local_model}: {error}") from error
+            finally:
+                job.preparing = False
+            # One image at a time: the model already uses every core.
+            _suggest_all(
+                job,
+                images,
+                lambda row: build_local_suggestion(tagger.tag(image_path(row), profile.threshold), profile, trigger),
+                source=settings.tagger_local_model,
+                goal=profile.goal,
+                workers=1,
+            )
         return
 
     prompt = build_prompt(profile)

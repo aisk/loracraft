@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from ..trainer.config import TrainConfig, TrainImage
-from . import db, system
+from . import db, local_tagger, system
 from .datasets import image_path
 from .system import load_settings
 
@@ -281,6 +281,7 @@ class RunQueue:
             ).rowcount
         if not claimed:
             return  # stopped by the user in the moment between being picked and being started
+        local_tagger.unload_if_idle()  # training wants the memory more than an idle tagger does
 
         with open(directory / "trainer.log", "ab") as log:
             process = subprocess.Popen(

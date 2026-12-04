@@ -9,7 +9,9 @@ and does not compete with a training run for the GPU.
 
 import csv
 import re
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -84,6 +86,54 @@ class Tagger:
         pixels = np.asarray(square, dtype=np.float32)[:, :, ::-1]
         scores = self.session.run(None, {self.input.name: np.ascontiguousarray(pixels)[None]})[0][0]
         return select_tags(scores, self.labels, threshold)
+
+
+# --- Keeping the model loaded between jobs -----------------------------------
+
+# Loading takes seconds and a job often follows another (a trial on a few images, then the rest),
+# so the last model used stays loaded until it has been idle this long, or a training run starts.
+IDLE_SECONDS = 300
+
+_lock = threading.Lock()
+_loaded: tuple[str, Tagger] | None = None
+_users = 0
+_timer: threading.Timer | None = None
+
+
+@contextmanager
+def loaded(repo: str, on_download: Callable[[float], None] | None = None) -> Iterator[Tagger]:
+    """The tagger for `repo`, loaded only if it is not already. Jobs may share it: ONNX Runtime
+    sessions can run from several threads. `on_download` only hears of a download this call makes."""
+    global _loaded, _users, _timer
+    with _lock:  # held while loading, so that jobs started together load the model once
+        if _timer:
+            _timer.cancel()
+            _timer = None
+        if _loaded is None or _loaded[0] != repo:
+            _loaded = None  # free it before loading the next; a job still using it keeps its own reference
+            _loaded = (repo, Tagger(repo, on_download))
+        tagger = _loaded[1]
+        _users += 1
+    try:
+        yield tagger
+    finally:
+        with _lock:
+            _users -= 1
+            if _users == 0:
+                _timer = threading.Timer(IDLE_SECONDS, unload_if_idle)
+                _timer.daemon = True
+                _timer.start()
+
+
+def unload_if_idle() -> None:
+    """Let go of the loaded model unless a job is using it."""
+    global _loaded, _timer
+    with _lock:
+        if _users == 0:
+            _loaded = None
+            if _timer:
+                _timer.cancel()
+                _timer = None
 
 
 # --- Tags that describe who a character is -----------------------------------

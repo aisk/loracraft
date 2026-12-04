@@ -108,3 +108,31 @@ def test_settings_saved_with_a_vision_llm_keep_using_it():
     assert Settings.model_validate({"tagger_base_url": "http://localhost:11434/v1"}).tagger_backend == "llm"
     saved = {"tagger_base_url": "http://localhost:11434/v1", "tagger_backend": "local"}
     assert Settings.model_validate(saved).tagger_backend == "local"
+
+
+def test_local_tagger_stays_loaded_between_jobs_until_idle(monkeypatch):
+    loads = []
+
+    class FakeTagger:
+        def __init__(self, repo, on_download=None):
+            loads.append(repo)
+
+    monkeypatch.setattr(local_tagger, "Tagger", FakeTagger)
+    monkeypatch.setattr(local_tagger, "IDLE_SECONDS", 3600)
+    local_tagger.unload_if_idle()
+
+    with local_tagger.loaded("a") as first:
+        with local_tagger.loaded("a") as second:  # a job of another project at the same time
+            assert second is first
+        local_tagger.unload_if_idle()  # a training run starting: the model is in use, so it stays
+    with local_tagger.loaded("a") as third:
+        assert third is first
+    assert loads == ["a"]
+
+    with local_tagger.loaded("b"):
+        pass
+    local_tagger.unload_if_idle()
+    with local_tagger.loaded("b"):
+        pass
+    assert loads == ["a", "b", "b"]
+    local_tagger.unload_if_idle()
