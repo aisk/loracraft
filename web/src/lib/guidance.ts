@@ -1,7 +1,8 @@
 // What a good dataset looks like, by what the LoRA is meant to learn.
 //
-// The figures are the ranges the community has settled on for SDXL LoRAs. They are advice, not
-// limits: training runs with any number of images.
+// The figures are the ranges the community has settled on for SDXL LoRAs; they serve as a
+// starting point for Anima as well. They are advice, not limits: training runs with any
+// number of images.
 
 import { splitTags, type DatasetImage, type Project } from './api'
 import { t } from './i18n/index.svelte'

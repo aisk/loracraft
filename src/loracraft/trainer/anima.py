@@ -19,7 +19,7 @@ from transformers import AutoTokenizer, PreTrainedTokenizerBase, Qwen3Config, Qw
 from ..vendor.kohya import anima_models
 from ..vendor.kohya.lora import LoRANetwork
 from .config import SamplePrompt, TrainConfig
-from .data import Item
+from .data import Item, to_image
 from .device import autocast
 
 QWEN3_REPO = "Qwen/Qwen3-0.6B"
@@ -120,7 +120,7 @@ def encode_prompts(models: AnimaModels, texts: list[str]) -> torch.Tensor:
     hidden = models.text_encoder(input_ids=qwen_ids, attention_mask=qwen_mask).last_hidden_state
     hidden = hidden.masked_fill(~qwen_mask.bool()[..., None], 0)
     context = models.dit.encode_context(hidden, t5_ids, t5_mask, qwen_mask)
-    return torch.nn.functional.pad(context, (0, 0, 0, CONTEXT_TOKENS - context.shape[1]))
+    return F.pad(context, (0, 0, 0, CONTEXT_TOKENS - context.shape[1]))
 
 
 @torch.no_grad()
@@ -133,13 +133,8 @@ def encode_latents(models: AnimaModels, pixels: torch.Tensor) -> torch.Tensor:
 
 @torch.no_grad()
 def decode_latents(models: AnimaModels, latents: torch.Tensor):
-    from PIL import Image
-
     mean, std = models.latent_stats(latents)
-    image = models.vae.decode((latents * std + mean).unsqueeze(2)).sample[0, :, 0]
-    image = (image.clamp(-1, 1) + 1) / 2
-    array = (image.permute(1, 2, 0).float().cpu().numpy() * 255).round().astype("uint8")
-    return Image.fromarray(array)
+    return to_image(models.vae.decode((latents * std + mean).unsqueeze(2)).sample[0, :, 0])
 
 
 def denoise(models: AnimaModels, noisy: torch.Tensor, sigmas: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
@@ -266,8 +261,6 @@ class AnimaFamily:
             "ss_sigmoid_scale": config.sigmoid_scale,
             "ss_discrete_flow_shift": config.discrete_flow_shift,
             "ss_weighting_scheme": "none",
-            "ss_min_snr_gamma": None,
-            "ss_noise_offset": None,
             "ss_max_token_length": MAX_TOKENS,
             "modelspec.architecture": "anima-preview/lora",
             "modelspec.implementation": "https://huggingface.co/circlestone-labs/Anima",

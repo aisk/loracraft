@@ -35,21 +35,13 @@
   // How previews are rendered, by the kind of model: each as its makers recommend. Anima's turbo
   // (distilled) model wants few steps and no CFG; it cannot be told from the base model by its
   // contents, only by its name.
+  const ANIMA_NEGATIVE = 'worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, sepia'
   const SAMPLING = {
     sdxl: { steps: 24, cfg_scale: 6, negative: 'worst quality, low quality, lowres, bad anatomy' },
-    anima: {
-      steps: 30,
-      cfg_scale: 4,
-      negative: 'worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, sepia',
-    },
-    animaTurbo: {
-      steps: 8,
-      cfg_scale: 1,
-      negative: 'worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, sepia',
-    },
+    anima: { steps: 30, cfg_scale: 4, negative: ANIMA_NEGATIVE },
+    animaTurbo: { steps: 8, cfg_scale: 1, negative: ANIMA_NEGATIVE },
   } as const
   type Sampling = keyof typeof SAMPLING
-  const NEGATIVE = SAMPLING.sdxl.negative
 
   function samplingFor(architecture: string | undefined, modelPath: string): Sampling {
     if (architecture !== 'anima') return 'sdxl'
@@ -119,11 +111,11 @@
       sample_every_n_epochs: 1,
       sample_prompts: prompts.map((prompt, i) => ({
         prompt,
-        negative_prompt: NEGATIVE,
-        width: 832,
-        height: 1216,
-        steps: 24,
-        cfg_scale: 6,
+        negative_prompt: SAMPLING.sdxl.negative,
+        width: SIZES[0].width,
+        height: SIZES[0].height,
+        steps: SAMPLING.sdxl.steps,
+        cfg_scale: SAMPLING.sdxl.cfg_scale,
         seed: 1000 + i,
       })),
     }
@@ -247,8 +239,8 @@
     settings.sample_prompts.push({
       prompt: project.trigger ? `${project.trigger}, ` : '',
       negative_prompt: base?.negative_prompt ?? sampling.negative,
-      width: base?.width ?? 832,
-      height: base?.height ?? 1216,
+      width: base?.width ?? SIZES[0].width,
+      height: base?.height ?? SIZES[0].height,
       steps: base?.steps ?? sampling.steps,
       cfg_scale: base?.cfg_scale ?? sampling.cfg_scale,
       seed: 1000 + settings.sample_prompts.length,

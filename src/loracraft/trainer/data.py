@@ -9,6 +9,7 @@ import torch
 from PIL import Image, ImageOps
 
 from ..imaging import to_rgb
+from ..tags import split_tags
 from .bucketing import BucketAssignment, assign_bucket, make_bucket_resolutions
 from .config import TrainConfig
 
@@ -71,6 +72,12 @@ def cache_latents(items: list[Item], encode, device, on_progress=None) -> None:
             on_progress(index + 1, len(items))
 
 
+def to_image(pixels: torch.Tensor) -> Image.Image:
+    """[3, H, W] in [-1, 1] -> a PIL image."""
+    pixels = (pixels.clamp(-1, 1) + 1) / 2
+    return Image.fromarray((pixels.permute(1, 2, 0).float().cpu().numpy() * 255).round().astype("uint8"))
+
+
 def sample_latents(parameters: torch.Tensor) -> torch.Tensor:
     """Draw from VAE posteriors given as [B, 2C, h, w] (mean and logvar)."""
     mean, logvar = parameters.chunk(2, dim=1)
@@ -84,7 +91,7 @@ def process_caption(caption: str, config: TrainConfig, rng: random.Random) -> st
         return ""
     if not config.shuffle_caption:
         return caption
-    tags = [t.strip() for t in caption.split(",") if t.strip()]
+    tags = split_tags(caption)
     fixed, rest = tags[: config.keep_tokens], tags[config.keep_tokens :]
     rng.shuffle(rest)
     return ", ".join(fixed + rest)
@@ -108,7 +115,6 @@ def make_batches(items: list[Item], config: TrainConfig, rng: random.Random) -> 
 def tag_frequency(items: list[Item]) -> dict[str, int]:
     counts: dict[str, int] = defaultdict(int)
     for item in items:
-        for tag in item.caption.split(","):
-            if tag.strip():
-                counts[tag.strip()] += 1
+        for tag in split_tags(item.caption):
+            counts[tag] += 1
     return dict(counts)

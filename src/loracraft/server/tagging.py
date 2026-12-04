@@ -22,8 +22,9 @@ from PIL import Image
 from pydantic import BaseModel
 
 from ..imaging import to_rgb
+from ..tags import join_tags, split_tags
 from . import db, local_tagger
-from .datasets import image_path, join_tags, split_tags
+from .datasets import image_path
 from .system import load_settings
 from .tagging_prompt import CATEGORIES, TaggingProfile, build_prompt
 

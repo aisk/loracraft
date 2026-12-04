@@ -13,25 +13,13 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel
 
 from ..imaging import to_rgb
+from ..tags import join_tags, split_tags
 from . import db
 
 router = APIRouter(prefix="/api")
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 THUMB_SIZE = 384
-
-
-# --- Tag helpers -----------------------------------------------------------
-
-
-def split_tags(caption: str) -> list[str]:
-    return [t.strip() for t in caption.split(",") if t.strip()]
-
-
-def join_tags(tags: list[str]) -> str:
-    seen = set()
-    unique = [t for t in tags if not (t in seen or seen.add(t))]
-    return ", ".join(unique)
 
 
 # --- Projects --------------------------------------------------------------

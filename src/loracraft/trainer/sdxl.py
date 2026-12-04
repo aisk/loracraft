@@ -106,8 +106,6 @@ def sample_image(
     max_chunks: int = 3,
 ):
     """Generate one image with whatever LoRA is currently hooked into the models."""
-    from PIL import Image
-
     device = models.unet.device
     scheduler = EulerDiscreteScheduler(
         beta_start=0.00085,
@@ -140,10 +138,7 @@ def sample_image(
             uncond, cond = pred.chunk(2)
             latents = scheduler.step(uncond + cfg_scale * (cond - uncond), t, latents).prev_sample
 
-    image = models.vae.decode(latents.float() / VAE_SCALING_FACTOR).sample
-    image = (image[0].clamp(-1, 1) + 1) / 2
-    array = (image.permute(1, 2, 0).cpu().numpy() * 255).round().astype("uint8")
-    return Image.fromarray(array)
+    return data.to_image(models.vae.decode(latents.float() / VAE_SCALING_FACTOR).sample[0])
 
 
 class SdxlFamily:
