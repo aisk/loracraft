@@ -9,6 +9,7 @@ Run directory layout:
     stop             control: create this file to request a graceful stop
 """
 
+import importlib.metadata
 import json
 import math
 import os
@@ -40,6 +41,13 @@ def _build_optimizer(config: TrainConfig, params):
             params, lr=1.0, weight_decay=config.weight_decay, use_bias_correction=True, safeguard_warmup=True
         )
     return torch.optim.AdamW(params, lr=config.unet_lr, weight_decay=config.weight_decay)
+
+
+def _version() -> str:
+    try:
+        return importlib.metadata.version("loracraft")
+    except importlib.metadata.PackageNotFoundError:  # run from a source tree that is not installed
+        return "unknown"
 
 
 def _metadata(
@@ -85,7 +93,7 @@ def _metadata(
         "ss_tag_frequency": json.dumps({"dataset": data.tag_frequency(items)}),
         "modelspec.sai_model_spec": "1.0.0",
         "modelspec.title": config.output_name,
-        "loracraft_version": "0.1.0",
+        "loracraft_version": _version(),
         **family_meta,
     }
     return {k: json.dumps(v) if isinstance(v, dict) else str(v) for k, v in meta.items() if v is not None}
