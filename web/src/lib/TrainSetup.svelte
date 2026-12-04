@@ -189,7 +189,7 @@
   async function addModelDir() {
     try {
       const current = await runApi.getSettings()
-      await runApi.putSettings({ ...current, model_dirs: [...current.model_dirs, modelDir.trim()] })
+      await runApi.saveSettings({ model_dirs: [...current.model_dirs, modelDir] })
       modelDir = ''
       error = ''
       await loadModels()

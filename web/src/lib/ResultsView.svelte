@@ -98,8 +98,7 @@
   async function saveExportDir(checkpoint: string | null) {
     message = ''
     try {
-      const settings = await runApi.getSettings()
-      await runApi.putSettings({ ...settings, export_dir: exportDir.trim() })
+      await runApi.saveSettings({ export_dir: exportDir })
     } catch (error) {
       message = String(error)
       return

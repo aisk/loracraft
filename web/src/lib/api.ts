@@ -235,7 +235,8 @@ export const runApi = {
   models: () => request<ModelFiles>('/models'),
   trainer: () => request<TrainerStatus>('/trainer'),
   getSettings: () => request<Settings>('/settings'),
-  putSettings: (settings: Settings) => request<Settings>('/settings', json('PUT', settings)),
+  /** Saves the settings given and keeps the rest as they are. */
+  saveSettings: (changes: Partial<Settings>) => request<Settings>('/settings', json('PATCH', changes)),
 }
 
 export const sampleUrl = (runId: number, name: string) => `/api/runs/${runId}/samples/${name}`

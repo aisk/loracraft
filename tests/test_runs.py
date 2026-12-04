@@ -192,8 +192,7 @@ def test_comfyui_folders_next_to_a_configured_one_are_searched_for_anima(client,
         {"diffusion_model.blocks.0.self_attn.q_proj.lora_A.weight": [32, 2048]},
     )
 
-    settings = client.get("/api/settings").json()
-    client.put("/api/settings", json=settings | {"model_dirs": [str(models / "checkpoints")]})
+    client.patch("/api/settings", json={"model_dirs": [str(models / "checkpoints")]})
     found = client.get("/api/models").json()
     assert [(m["name"], m["architecture"]) for m in found["models"]] == [("xl", "sdxl"), ("anima", "anima")]
     assert [m["name"] for m in found["text_encoders"]] == ["qwen"]
@@ -208,6 +207,17 @@ def test_an_anima_run_needs_its_text_encoder_and_vae(client, run, tmp_path):
     config["text_encoder"] = run["config"]["base_model"]
     response = client.post(f"/api/projects/{run['project_id']}/runs", json={"config": config})
     assert response.status_code == 400 and "VAE" in response.json()["detail"]
+
+
+def test_saving_some_settings_keeps_the_others(client):
+    client.patch("/api/settings", json={"export_dir": " D:/loras ", "tagger_model": "qwen"})
+    saved = client.patch("/api/settings", json={"model_dirs": ["D:/models", " "]}).json()
+    assert (saved["export_dir"], saved["tagger_model"], saved["model_dirs"]) == ("D:/loras", "qwen", ["D:/models"])
+    assert client.get("/api/settings").json() == saved
+
+    assert client.patch("/api/settings", json={"no_such_setting": 1}).status_code == 422
+    assert client.patch("/api/settings", json={"tagger_backend": "other"}).status_code == 422
+    assert client.get("/api/settings").json() == saved
 
 
 def test_only_local_pages_may_use_the_api(client):

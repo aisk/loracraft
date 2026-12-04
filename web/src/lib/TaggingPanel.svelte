@@ -12,6 +12,7 @@
     type TagSuggestion,
   } from './api'
   import { around, t } from './i18n/index.svelte'
+  import LlmConnectionForm from './LlmConnectionForm.svelte'
 
   let {
     project,
@@ -129,9 +130,7 @@
 
   const saveModel = () =>
     attempt(async () => {
-      const settings = await runApi.getSettings()
-      await runApi.putSettings({
-        ...settings,
+      await runApi.saveSettings({
         tagger_backend: backend,
         tagger_local_model: localModel,
         tagger_base_url: baseUrl.trim(),
@@ -227,9 +226,7 @@
             <p class="help">{t().tagging.localModelsHint}</p>
           {:else if editingModel}
             <p class="help">{t().tagging.modelHelp}</p>
-            <label><span>{t().settings.baseUrl}</span><input type="text" class="input input-sm mono" placeholder="http://localhost:11434/v1" bind:value={baseUrl} /></label>
-            <label><span>{t().settings.model}</span><input type="text" class="input input-sm mono" placeholder="qwen2.5vl:7b" bind:value={model} /></label>
-            <label><span>{t().settings.apiKey}</span><input type="text" class="input input-sm mono" placeholder={t().settings.apiKeyPlaceholder} bind:value={apiKey} /></label>
+            <LlmConnectionForm bind:baseUrl bind:model bind:apiKey />
             <div class="row">
               <button class="btn btn-sm btn-primary" disabled={!baseUrl.trim() || !model.trim()} onclick={saveModel}>{t().common.save}</button>
               {#if tagging.configured}<button class="btn btn-sm" onclick={() => (editingModel = false)}>{t().common.cancel}</button>{/if}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { runApi, type Settings } from './api'
   import { t } from './i18n/index.svelte'
+  import LlmConnectionForm from './LlmConnectionForm.svelte'
 
   let { onclose }: { onclose: () => void } = $props()
 
@@ -22,7 +23,8 @@
   async function submit(event: SubmitEvent) {
     event.preventDefault()
     try {
-      await runApi.putSettings({ ...settings!, model_dirs: modelDirs.split('\n').map((d) => d.trim()).filter(Boolean) })
+      const { export_dir, tagger_base_url, tagger_api_key, tagger_model } = settings!
+      await runApi.saveSettings({ model_dirs: modelDirs.split('\n'), export_dir, tagger_base_url, tagger_api_key, tagger_model })
       onclose()
     } catch (e) {
       error = String(e)
@@ -45,9 +47,7 @@
       </label>
 
       <h3>{t().settings.taggerTitle}</h3>
-      <label><span>{t().settings.baseUrl}</span><input class="input input-sm" type="text" placeholder="http://localhost:11434/v1" bind:value={settings.tagger_base_url} /></label>
-      <label><span>{t().settings.model}</span><input class="input input-sm" type="text" bind:value={settings.tagger_model} /></label>
-      <label><span>{t().settings.apiKey}</span><input class="input input-sm" type="text" placeholder={t().settings.apiKeyPlaceholder} bind:value={settings.tagger_api_key} /></label>
+      <LlmConnectionForm bind:baseUrl={settings.tagger_base_url} bind:model={settings.tagger_model} bind:apiKey={settings.tagger_api_key} />
       <p class="help">{t().settings.apiKeyHelp}</p>
     {/if}
     {#if error}<p class="error">{error}</p>{/if}
@@ -76,6 +76,9 @@
   }
   .modal-box form > label {
     display: contents;
+  }
+  .modal-box form > :global(.llm-fields) {
+    grid-template-columns: subgrid;
   }
   label :global(input),
   label :global(textarea) {

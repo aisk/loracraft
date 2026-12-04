@@ -8,10 +8,10 @@ import struct
 import subprocess
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, model_validator
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ValidationError, model_validator
 
 from . import db
 from .local_tagger import DEFAULT_MODEL
@@ -51,15 +51,26 @@ def get_settings(conn: sqlite3.Connection = Depends(db.get_db)) -> Settings:
     return load_settings(conn)
 
 
-@router.put("/settings")
-def put_settings(body: Settings, conn: sqlite3.Connection = Depends(db.get_db)) -> Settings:
-    body.model_dirs = [d.strip() for d in body.model_dirs if d.strip()]
-    body.export_dir = body.export_dir.strip()
+@router.patch("/settings")
+def patch_settings(body: dict[str, Any], conn: sqlite3.Connection = Depends(db.get_db)) -> Settings:
+    """Change the settings named in the body and keep the others, so that saves from elsewhere survive."""
+    unknown = body.keys() - Settings.model_fields.keys()
+    if unknown:
+        raise HTTPException(422, f"Unknown settings: {', '.join(sorted(unknown))}")
+    conn.execute("BEGIN IMMEDIATE")  # no other save between reading the settings and writing them back
+    try:
+        settings = Settings.model_validate(load_settings(conn).model_dump() | body)
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors(include_url=False, include_context=False)) from exc
+    settings.model_dirs = [d.strip() for d in settings.model_dirs if d.strip()]
+    settings.export_dir = settings.export_dir.strip()
+    for key in ("tagger_base_url", "tagger_api_key", "tagger_model"):
+        setattr(settings, key, getattr(settings, key).strip())
     conn.execute(
         "INSERT INTO settings (key, value) VALUES ('app', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (body.model_dump_json(),),
+        (settings.model_dump_json(),),
     )
-    return body
+    return settings
 
 
 @functools.cache
