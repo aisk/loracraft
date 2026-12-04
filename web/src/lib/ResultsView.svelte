@@ -24,7 +24,7 @@
     // While notes are being typed or saved, the server's copy is older than the text box.
     if (!notesBusy) runs = fresh
   }
-  refresh()
+  refresh().catch((error) => (message = String(error)))
 
   // A run still going gains rounds and previews; keep them coming in.
   const anyActive = $derived(runs?.some((r) => r.status === 'queued' || r.status === 'running') ?? false)
@@ -73,7 +73,12 @@
   })
 
   async function pick(checkpoint: string) {
-    replace(await runApi.update(run!.id, { best_checkpoint: run!.best_checkpoint === checkpoint ? '' : checkpoint }))
+    message = ''
+    try {
+      replace(await runApi.update(run!.id, { best_checkpoint: run!.best_checkpoint === checkpoint ? '' : checkpoint }))
+    } catch (error) {
+      message = String(error)
+    }
   }
 
   async function exportCheckpoint(checkpoint: string) {
@@ -83,15 +88,22 @@
       message = t().results.exported(path)
       needExportDir = false
     } catch (error) {
-      const settings = await runApi.getSettings()
-      if (!settings.export_dir) needExportDir = true
+      // Failing for want of a folder to export to: ask for one instead of reporting the error.
+      const settings = await runApi.getSettings().catch(() => null)
+      if (settings && !settings.export_dir) needExportDir = true
       else message = String(error)
     }
   }
 
   async function saveExportDir(checkpoint: string | null) {
-    const settings = await runApi.getSettings()
-    await runApi.putSettings({ ...settings, export_dir: exportDir.trim() })
+    message = ''
+    try {
+      const settings = await runApi.getSettings()
+      await runApi.putSettings({ ...settings, export_dir: exportDir.trim() })
+    } catch (error) {
+      message = String(error)
+      return
+    }
     needExportDir = false
     if (checkpoint) await exportCheckpoint(checkpoint)
   }
@@ -144,7 +156,7 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (zoomed = null)} />
 
 {#if runs === null}
-  <div class="empty muted">{t().common.loading}</div>
+  <div class="empty muted">{message || t().common.loading}</div>
 {:else if !run}
   <div class="empty">
     <GalleryHorizontalEnd class="big-icon" />

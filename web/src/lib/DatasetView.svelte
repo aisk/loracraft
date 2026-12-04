@@ -76,7 +76,7 @@
   async function load() {
     images = await api.listImages(project.id)
   }
-  load()
+  load().catch((error) => ((message = String(error)), (failed = true)))
 
   function applyUpdates(updated: DatasetImage[]) {
     const byId = new Map(updated.map((i) => [i.id, i]))

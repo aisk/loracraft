@@ -15,7 +15,10 @@
   let images = $state<DatasetImage[] | null>(null)
   let dismissed = $state<number | null>(null) // id of the finished run whose banner was closed
 
-  const active = $derived(runs?.find((r) => r.status === 'queued' || r.status === 'running') ?? null)
+  // The run training now; if none, the next one in the queue.
+  const active = $derived(
+    runs?.find((r) => r.status === 'running') ?? runs?.find((r) => r.status === 'queued') ?? null,
+  )
   const last = $derived(runs?.[0] ?? null)
 
   async function refresh() {
@@ -34,21 +37,23 @@
     }
   }
 
-  refresh()
-  loadImages()
+  let loadError = $state('')
+  refresh().catch((error) => (loadError = String(error)))
+  loadImages().catch((error) => (loadError = String(error)))
 
   // Keep the active run's progress fresh.
   $effect(() => {
     if (!active) return
-    const timer = setInterval(refresh, 2000)
+    const timer = setInterval(() => refresh().catch(() => {}), 2000) // transient; the next tick retries
     return () => clearInterval(timer)
   })
 </script>
 
 {#if runs === null || images === null}
-  <div class="reading muted">{t().common.loading}</div>
+  <div class="reading muted">{loadError || t().common.loading}</div>
 {:else if active}
-  <TrainMonitor run={active} />
+  <!-- Keyed: a different run must not inherit the previous one's state, such as a pending stop. -->
+  {#key active.id}<TrainMonitor run={active} />{/key}
 {:else}
   {#if last && last.id !== dismissed && last.status !== 'queued'}
     <div class="banner" class:failed={last.status === 'failed'}>

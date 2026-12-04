@@ -100,30 +100,47 @@
   $effect(() => {
     if (!profile) return
     const body = currentProfile()
-    const timer = setTimeout(async () => (prompt = (await taggingApi.prompt(body)).prompt), 300)
+    const timer = setTimeout(async () => {
+      try {
+        prompt = (await taggingApi.prompt(body)).prompt
+      } catch {
+        // Only a preview; the next change of the form asks again.
+      }
+    }, 300)
     return () => clearTimeout(timer)
   })
 
   // Poll while a job runs.
   $effect(() => {
     if (!tagging?.job?.running) return
-    const timer = setInterval(refresh, 1500)
+    const timer = setInterval(() => refresh().catch(() => {}), 1500) // transient; the next tick retries
     return () => clearInterval(timer)
   })
 
-  async function saveModel() {
-    const settings = await runApi.getSettings()
-    await runApi.putSettings({
-      ...settings,
-      tagger_backend: backend,
-      tagger_local_model: localModel,
-      tagger_base_url: baseUrl.trim(),
-      tagger_api_key: apiKey.trim(),
-      tagger_model: model.trim(),
-    })
-    await refresh()
-    editingModel = !tagging!.configured
+  // Runs a user's action, reporting a failure where the panel shows errors.
+  async function attempt(action: () => Promise<void>) {
+    error = ''
+    try {
+      await action()
+    } catch (e) {
+      error = String(e)
+    }
   }
+
+  const saveModel = () =>
+    attempt(async () => {
+      const settings = await runApi.getSettings()
+      await runApi.putSettings({
+        ...settings,
+        tagger_backend: backend,
+        tagger_local_model: localModel,
+        tagger_base_url: baseUrl.trim(),
+        tagger_api_key: apiKey.trim(),
+        tagger_model: model.trim(),
+      })
+      await refresh()
+      editingModel = !tagging!.configured
+    })
 
   async function chooseBackend(choice: (typeof BACKENDS)[number]) {
     backend = choice
@@ -148,16 +165,18 @@
     return struck.length ? splitTags(s.caption).filter((t) => !struck.includes(t)).join(', ') : s.caption
   }
 
-  async function accept(suggestions: TagSuggestion[]) {
-    const captions = Object.fromEntries(suggestions.map((s) => [s.image_id, finalCaption(s)]))
-    onaccepted(await taggingApi.accept(suggestions.map((s) => s.image_id), captions))
-    await refresh()
-  }
+  const accept = (suggestions: TagSuggestion[]) =>
+    attempt(async () => {
+      const captions = Object.fromEntries(suggestions.map((s) => [s.image_id, finalCaption(s)]))
+      onaccepted(await taggingApi.accept(suggestions.map((s) => s.image_id), captions))
+      await refresh()
+    })
 
-  async function discard(suggestions: TagSuggestion[]) {
-    await taggingApi.discard(suggestions.map((s) => s.image_id))
-    await refresh()
-  }
+  const discard = (suggestions: TagSuggestion[]) =>
+    attempt(async () => {
+      await taggingApi.discard(suggestions.map((s) => s.image_id))
+      await refresh()
+    })
 
   function strike(imageId: number, tag: string) {
     const current = removed[imageId] ?? []
