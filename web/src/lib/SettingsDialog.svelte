@@ -1,6 +1,7 @@
 <script lang="ts">
   import { runApi, type Settings } from './api'
   import { t } from './i18n/index.svelte'
+  import { joinPath } from './paths'
   import LlmConnectionForm from './LlmConnectionForm.svelte'
 
   let { onclose }: { onclose: () => void } = $props()
@@ -43,7 +44,7 @@
       </label>
       <label>
         <span>{t().settings.exportDir}</span>
-        <input class="input input-sm" type="text" placeholder={t().settings.exportDirPlaceholder} bind:value={settings.export_dir} />
+        <input class="input input-sm" type="text" placeholder={t().settings.exportDirPlaceholder(joinPath('models', 'loras'))} bind:value={settings.export_dir} />
       </label>
 
       <h3>{t().settings.taggerTitle}</h3>

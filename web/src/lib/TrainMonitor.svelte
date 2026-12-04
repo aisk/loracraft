@@ -184,7 +184,7 @@
         </div>
         <div>
           <span class="figure num">{losses.at(-1)?.toFixed(3) ?? '—'}</span>
-          <span class="muted">Loss</span>
+          <span class="muted">{t().monitor.loss}</span>
         </div>
       </div>
 
@@ -203,7 +203,7 @@
         <dt>{t().monitor.images}</dt>
         <dd class="num">{t().monitor.imageCount(run.num_images)}</dd>
         <dt>{t().monitor.capacity}</dt>
-        <dd class="num">rank {run.config.network_dim}</dd>
+        <dd class="num">{t().monitor.rankOf(run.config.network_dim)}</dd>
         <dt>{t().monitor.lr}</dt>
         <dd class="num">{run.config.unet_lr}</dd>
       </dl>

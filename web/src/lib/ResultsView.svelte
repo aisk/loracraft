@@ -2,6 +2,7 @@
   import { Download, GalleryHorizontalEnd, Play, Star, Trash2 } from '@lucide/svelte'
   import { checkpointEpoch, errorText, parseSampleName, runApi, sampleUrl, type Project, type Run } from './api'
   import { t } from './i18n/index.svelte'
+  import { examplePath } from './paths'
 
   let {
     project,
@@ -216,7 +217,7 @@
       {#if needExportDir}
         <div class="export-setup">
           <span>{t().results.exportWhere}</span>
-          <input class="input input-sm mono" type="text" placeholder="D:\ComfyUI\models\loras" bind:value={exportDir} />
+          <input class="input input-sm mono" type="text" placeholder={examplePath('ComfyUI', 'models', 'loras')} bind:value={exportDir} />
           <button class="btn btn-sm btn-primary" disabled={!exportDir.trim()} onclick={() => saveExportDir(pendingExport)}>
             {t().results.saveAndExport}
           </button>

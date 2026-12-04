@@ -15,6 +15,7 @@
   } from './api'
   import { countAdvice } from './guidance'
   import { around, t } from './i18n/index.svelte'
+  import { examplePath } from './paths'
 
   let {
     project,
@@ -347,7 +348,7 @@
       {#if modelsLoaded && (!models.length || animaPartsMissing)}
         <p class="help">{models.length ? t().setup.animaPartsDirHelp : t().setup.modelDirHelp}</p>
         <div class="line">
-          <input type="text" class="input input-sm mono wide" placeholder="D:\ComfyUI\models\checkpoints" bind:value={modelDir} />
+          <input type="text" class="input input-sm mono wide" placeholder={examplePath('ComfyUI', 'models', 'checkpoints')} bind:value={modelDir} />
           <button class="btn btn-sm" disabled={!modelDir.trim()} onclick={addModelDir}>{t().setup.useFolder}</button>
         </div>
       {/if}
@@ -416,8 +417,8 @@
           </select>
         </label>
         <label><span>{t().setup.warmup}</span><input class="input input-sm" type="number" min="0" bind:value={settings.lr_warmup_steps} /></label>
-        <label><span>Rank</span><input class="input input-sm" type="number" min="1" max="256" bind:value={settings.network_dim} /></label>
-        <label><span>Alpha</span><input class="input input-sm" type="number" min="0" step="0.5" bind:value={settings.network_alpha} /></label>
+        <label><span>{t().setup.rank}</span><input class="input input-sm" type="number" min="1" max="256" bind:value={settings.network_dim} /></label>
+        <label><span>{t().setup.alpha}</span><input class="input input-sm" type="number" min="0" step="0.5" bind:value={settings.network_alpha} /></label>
         <label><span>{t().setup.batchSize}</span><input class="input input-sm" type="number" min="1" max="8" bind:value={settings.batch_size} /></label>
         <label><span>{t().setup.repeats}</span><input class="input input-sm" type="number" min="1" max="100" bind:value={settings.repeats} /></label>
         <label>
@@ -449,7 +450,7 @@
         </label>
         {#if !anima}
         <label>
-          <span>Min-SNR gamma</span>
+          <span>{t().setup.minSnr}</span>
           <input class="input input-sm"
             type="number"
             min="0"
@@ -459,7 +460,7 @@
           />
         </label>
         <label>
-          <span>Noise offset</span>
+          <span>{t().setup.noiseOffset}</span>
           <input class="input input-sm"
             type="number"
             min="0"

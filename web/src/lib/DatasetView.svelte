@@ -3,6 +3,7 @@
   import { api, errorText, fileUrl, splitTags, thumbUrl, type DatasetImage, type ImportResult, type Project } from './api'
   import { SMALL_SIDE, constantAdvice, constantTags, countAdvice, countRange, kindNoun, kindTips } from './guidance'
   import { around, t } from './i18n/index.svelte'
+  import { examplePath } from './paths'
   import TagChips from './TagChips.svelte'
   import TaggingPanel from './TaggingPanel.svelte'
 
@@ -288,7 +289,7 @@
       <div class="import-bar">
         <button class="btn btn-sm" onclick={() => fileInput.click()}>{t().dataset.chooseFiles}</button>
         <span class="muted">{t().dataset.orFolder}</span>
-        <input type="text" class="input input-sm path" placeholder="D:\datasets\my-character" bind:value={folderPath} />
+        <input type="text" class="input input-sm path" placeholder={examplePath('datasets', 'my-character')} bind:value={folderPath} />
         <button class="btn btn-sm" disabled={!folderPath.trim() || !!busy} onclick={importFromFolder}>{t().dataset.importFolder}</button>
         <span class="muted note">{t().dataset.sidecarNote}</span>
       </div>
