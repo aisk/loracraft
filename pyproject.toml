@@ -28,6 +28,8 @@ dependencies = [
     "pillow>=11",
     "numpy>=2",
     "fastapi>=0.118",
+    # FastAPI's telemetry calls get_logger() with the arguments 1.45 took; 1.46.0 broke every request.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.37",
     "pydantic>=2.11",
     "httpx>=0.28",
