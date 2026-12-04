@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -36,16 +37,19 @@ def join_tags(tags: list[str]) -> str:
 # --- Projects --------------------------------------------------------------
 
 
+ProjectKind = Literal["character", "style", "concept"]
+
+
 class ProjectIn(BaseModel):
     name: str
-    kind: str = "character"
+    kind: ProjectKind = "character"
     trigger: str = ""
     notes: str = ""
 
 
 class ProjectPatch(BaseModel):
     name: str | None = None
-    kind: str | None = None
+    kind: ProjectKind | None = None
     trigger: str | None = None
     notes: str | None = None
 
@@ -100,6 +104,7 @@ def delete_project(project_id: int, conn: sqlite3.Connection = Depends(db.get_db
     _project(conn, project_id)
     _refuse_while_training(conn, project_id)
     conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+    conn.commit()  # row first: files without a row are harmless, a row without files is not
     shutil.rmtree(db.workspace() / "projects" / str(project_id), ignore_errors=True)
     return {"ok": True}
 

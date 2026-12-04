@@ -226,6 +226,7 @@ class Job:
         self.running = True
         self.preparing = False  # loading the local tagger, which on first use means downloading it
         self.download: float | None = None  # progress of that download, 0 to 1
+        self.lock = threading.Lock()  # images are worked on in parallel
 
     def snapshot(self) -> dict:
         return {
@@ -325,9 +326,11 @@ def _suggest_all(
                     ),
                 )
         except Exception as error:  # noqa: BLE001 - one failed image must not stop the batch
-            job.errors.append({"image_id": row["id"], "message": str(error)})
+            with job.lock:
+                job.errors.append({"image_id": row["id"], "message": str(error)})
         finally:
-            job.done += 1
+            with job.lock:
+                job.done += 1
 
     with ThreadPoolExecutor(workers) as pool:
         list(pool.map(work, images))
