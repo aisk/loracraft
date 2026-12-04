@@ -89,7 +89,7 @@ def build_prompt(profile: TaggingProfile) -> str:
         goal = goal.format(concept=profile.concept or "(not specified)")
 
     parts = [
-        "You are captioning an image for a Stable Diffusion XL LoRA training dataset.",
+        "You are captioning an image for the training dataset of a LoRA for an image generation model.",
         goal,
         FORMAT_INSTRUCTIONS[profile.format],
     ]
