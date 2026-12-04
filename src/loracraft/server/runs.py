@@ -5,6 +5,7 @@ Each run owns a directory `projects/<project>/runs/<run>/`. The trainer process 
 server restarts and clients can simply poll.
 """
 
+import copy
 import json
 import logging
 import os
@@ -18,7 +19,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -44,19 +45,26 @@ def _run(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row:
     return row
 
 
-def _read_events(directory: Path, after: int = 0) -> list[dict]:
-    file = directory / "events.jsonl"
-    if not file.exists():
-        return []
-    with open(file, encoding="utf-8") as f:
-        lines = f.readlines()[after:]
+def _read_events(directory: Path, offset: int = 0) -> tuple[list[dict], int]:
+    """The events from byte `offset` of the log, and the offset after the last complete line.
+
+    A last line still being written is left for the next read. Resuming a run cuts off only such a
+    line, so an offset returned here stays valid.
+    """
+    try:
+        with open(directory / "events.jsonl", "rb") as f:
+            f.seek(offset)
+            appended = f.read()
+    except OSError:
+        return [], offset
+    complete = appended.rfind(b"\n") + 1
     events = []
-    for line in lines:
+    for line in appended[:complete].splitlines():
         try:
             events.append(json.loads(line))
-        except json.JSONDecodeError:
-            break  # a line still being written
-    return events
+        except ValueError:
+            continue
+    return events, offset + complete
 
 
 class _Progress:
@@ -82,18 +90,11 @@ class _Progress:
         }
 
     def read(self, directory: Path) -> dict:
-        try:
-            with open(directory / "events.jsonl", "rb") as f:
-                f.seek(self._offset)
-                appended = f.read()
-        except OSError:
-            appended = b""
-        complete = appended.rfind(b"\n") + 1  # a last line still being written waits for the next call
-        self._offset += complete
-        for line in appended[:complete].splitlines():
+        events, self._offset = _read_events(directory, self._offset)
+        for event in events:
             try:
-                self._fold(json.loads(line))
-            except (ValueError, KeyError):
+                self._fold(event)
+            except KeyError:
                 continue
         if self._step_seconds:
             # Median of recent steps: robust against the slow first steps while kernels warm up.
@@ -119,14 +120,24 @@ class _Progress:
 
 _progress: dict[str, _Progress] = {}  # by run directory
 _progress_lock = threading.Lock()
+# A run's config never changes, and with its image list it can be large: parsed once.
+_configs: dict[int, tuple[dict, int]] = {}  # run id -> (config without the images, number of images)
+
+
+def _config_of(row: sqlite3.Row) -> tuple[dict, int]:
+    with _progress_lock:
+        if row["id"] not in _configs:
+            config = json.loads(row["config"])
+            _configs[row["id"]] = (config, len(config.pop("images")))
+        return _configs[row["id"]]
 
 
 def _summary(row: sqlite3.Row) -> dict:
     """Run row plus the progress figures the UI needs for lists and the status bar."""
     directory = run_dir(row)
     data = dict(row)
-    data["config"] = json.loads(row["config"])
-    data["num_images"] = len(data["config"].pop("images"))
+    config, data["num_images"] = _config_of(row)
+    data["config"] = copy.deepcopy(config)
     with _progress_lock:
         data["progress"] = _progress.setdefault(str(directory), _Progress()).read(directory)
     data["checkpoints"] = sorted(p.name for p in (directory / "checkpoints").glob("*.safetensors"))
@@ -301,7 +312,7 @@ class RunQueue:
     def _finalize(self, row: sqlite3.Row, exit_code: int | None) -> None:
         """Record how a run ended, judged by its own event log."""
         done = None
-        for event in reversed(_read_events(run_dir(row))):
+        for event in reversed(_read_events(run_dir(row))[0]):
             if event["type"] == "resume":
                 break  # what the trainer reported before the run was resumed says nothing about this time
             if event["type"] == "done":
@@ -369,10 +380,11 @@ def get_run(run_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
 
 
 @router.get("/runs/{run_id}/events")
-def get_events(run_id: int, after: int = 0, conn: sqlite3.Connection = Depends(db.get_db)):
-    """Events from line offset `after`. Poll with `after` set to the number of events already received."""
+def get_events(run_id: int, offset: int = Query(0, ge=0), conn: sqlite3.Connection = Depends(db.get_db)):
+    """Events from byte `offset` of the log. Poll with `offset` set to the `next` of the previous answer."""
     row = _run(conn, run_id)
-    return {"status": row["status"], "events": _read_events(run_dir(row), after)}
+    events, next_offset = _read_events(run_dir(row), offset)
+    return {"status": row["status"], "events": events, "next": next_offset}
 
 
 @router.post("/runs/{run_id}/stop")
@@ -443,6 +455,7 @@ def delete_run(run_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
     shutil.rmtree(directory, ignore_errors=True)
     with _progress_lock:
         _progress.pop(str(directory), None)
+        _configs.pop(run_id, None)
     return {"ok": True}
 
 

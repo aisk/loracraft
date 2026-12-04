@@ -3,6 +3,7 @@
   import { checkpointEpoch, errorText, parseSampleName, runApi, sampleUrl, type Project, type Run } from './api'
   import { t } from './i18n/index.svelte'
   import { examplePath } from './paths'
+  import { projectRuns } from './runs.svelte'
 
   let {
     project,
@@ -10,7 +11,7 @@
     ongototrain,
   }: { project: Project; focusRunId: number | null; ongototrain: () => void } = $props()
 
-  let runs = $state<Run[] | null>(null)
+  const runs = $derived(projectRuns.list)
   // svelte-ignore state_referenced_locally -- only the initial focus matters
   let selectedId = $state<number | null>(focusRunId)
   let zoomed = $state<string | null>(null)
@@ -20,24 +21,7 @@
 
   const run = $derived(runs?.find((r) => r.id === selectedId) ?? runs?.[0] ?? null)
 
-  async function refresh() {
-    const fresh = await runApi.list(project.id)
-    // While notes are being typed or saved, the server's copy is older than the text box.
-    if (!notesBusy) runs = fresh
-  }
-  refresh().catch((error) => (message = String(error)))
-
-  // A run still going gains rounds and previews; keep them coming in.
-  const anyActive = $derived(runs?.some((r) => r.status === 'queued' || r.status === 'running') ?? false)
-  $effect(() => {
-    if (!anyActive) return
-    const timer = setInterval(() => refresh().catch(() => {}), 4000)
-    return () => clearInterval(timer)
-  })
-
-  function replace(updated: Run) {
-    runs = runs!.map((r) => (r.id === updated.id ? updated : r))
-  }
+  const replace = (updated: Run) => projectRuns.replace(updated)
 
   // rows: one per epoch that has samples or a checkpoint; epoch 0 is the untrained baseline.
   const rows = $derived.by(() => {
@@ -109,22 +93,23 @@
   }
 
   let pendingExport = $state<string | null>(null)
-  let notesTimer: ReturnType<typeof setTimeout>
-  let notesBusy = 0 // saves scheduled or under way
+  let notesTimer: ReturnType<typeof setTimeout> | undefined
+  let releaseNotes = () => {}
   function saveNotes(value: string) {
-    // The text box is the truth while typing: the answer to a save must never be written back into it.
+    // The text box is the truth while typing: the answer to a save must never be written back into
+    // it, nor a list polled before the save went through.
     const target = run!
     target.notes = value
-    if (notesTimer) (clearTimeout(notesTimer), notesBusy--)
-    notesBusy++
+    if (notesTimer) (clearTimeout(notesTimer), releaseNotes())
+    const release = (releaseNotes = projectRuns.hold())
     notesTimer = setTimeout(async () => {
-      notesTimer = undefined!
+      notesTimer = undefined
       try {
         await runApi.update(target.id, { notes: value })
       } catch (error) {
         message = String(error)
       } finally {
-        notesBusy--
+        release()
       }
     }, 500)
   }
@@ -145,7 +130,7 @@
     message = ''
     try {
       await runApi.remove(target.id)
-      runs = runs!.filter((r) => r.id !== target.id)
+      projectRuns.remove(target.id)
       selectedId = null
     } catch (error) {
       message = errorText(error, t().common.runBusy)
@@ -156,7 +141,7 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && (zoomed = null)} />
 
 {#if runs === null}
-  <div class="empty muted">{message || t().common.loading}</div>
+  <div class="empty muted">{projectRuns.error || t().common.loading}</div>
 {:else if !run}
   <div class="empty">
     <GalleryHorizontalEnd class="big-icon" />

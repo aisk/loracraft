@@ -1,11 +1,12 @@
 <script lang="ts">
   import { Check, ChevronRight, Languages, Moon, Plus, Settings, SlidersHorizontal, Sun } from '@lucide/svelte'
-  import { api, runApi, thumbUrl, type Project, type Run } from './lib/api'
+  import { api, thumbUrl, type Project } from './lib/api'
   import DatasetView from './lib/DatasetView.svelte'
   import { GUIDES, countRange } from './lib/guidance'
   import { LOCALES, getLocale, setLocale, t, type Locale } from './lib/i18n/index.svelte'
   import NewProjectDialog from './lib/NewProjectDialog.svelte'
   import ResultsView from './lib/ResultsView.svelte'
+  import { projectRuns } from './lib/runs.svelte'
   import SettingsDialog from './lib/SettingsDialog.svelte'
   import TrainView from './lib/TrainView.svelte'
 
@@ -13,7 +14,6 @@
   const TAB_IDS: TabId[] = ['dataset', 'train', 'results']
 
   let projects = $state<Project[]>([])
-  let runs = $state<Run[]>([]) // of the open project, newest first
   // The open project and tab live in the URL hash, so a reload lands in the same place.
   const fromHash = new URLSearchParams(location.hash.slice(1))
   let currentId = $state<number | null>(Number(fromHash.get('project')) || null)
@@ -45,6 +45,7 @@
   })
 
   const current = $derived(projects.find((p) => p.id === currentId) ?? null)
+  const runs = $derived(projectRuns.list ?? []) // of the open project, newest first
   const activeRun = $derived(runs.find((r) => r.status === 'queued' || r.status === 'running') ?? null)
 
   async function refreshProjects() {
@@ -61,25 +62,10 @@
   refreshProjects()
 
   // The workflow bar shows where the project stands, so its figures are kept fresh.
+  $effect(() => projectRuns.watch(currentId))
   $effect(() => {
-    const id = currentId
-    runs = []
-    if (id === null) return
-    let cancelled = false
-    const load = async () => {
-      try {
-        const fresh = await runApi.list(id)
-        if (!cancelled) runs = fresh
-      } catch {
-        // Shown by the views themselves; the bar just keeps its last figures.
-      }
-    }
-    load()
-    const timer = setInterval(() => (load(), refreshProjects()), 4000)
-    return () => {
-      cancelled = true
-      clearInterval(timer)
-    }
+    const timer = setInterval(refreshProjects, 4000)
+    return () => clearInterval(timer)
   })
 
   const steps = $derived.by(() => {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { X } from '@lucide/svelte'
   import { api, runApi, type DatasetImage, type Project, type Run } from './api'
+  import { projectRuns } from './runs.svelte'
   import TrainMonitor from './TrainMonitor.svelte'
   import TrainSetup from './TrainSetup.svelte'
   import { t } from './i18n/index.svelte'
@@ -11,7 +12,7 @@
     ongotoresults,
   }: { project: Project; ongotodataset: () => void; ongotoresults: (runId: number) => void } = $props()
 
-  let runs = $state<Run[] | null>(null)
+  const runs = $derived(projectRuns.list)
   let images = $state<DatasetImage[] | null>(null)
   let dismissed = $state<number | null>(null) // id of the finished run whose banner was closed
 
@@ -21,9 +22,7 @@
   )
   const last = $derived(runs?.[0] ?? null)
 
-  async function refresh() {
-    runs = await runApi.list(project.id)
-  }
+  const refresh = () => projectRuns.refresh()
   const loadImages = async () => (images = await api.listImages(project.id))
 
   let resumeError = $state('')
@@ -37,16 +36,9 @@
     }
   }
 
-  let loadError = $state('')
-  refresh().catch((error) => (loadError = String(error)))
-  loadImages().catch((error) => (loadError = String(error)))
-
-  // Keep the active run's progress fresh.
-  $effect(() => {
-    if (!active) return
-    const timer = setInterval(() => refresh().catch(() => {}), 2000) // transient; the next tick retries
-    return () => clearInterval(timer)
-  })
+  let imagesError = $state('')
+  loadImages().catch((error) => (imagesError = String(error)))
+  const loadError = $derived(imagesError || projectRuns.error)
 </script>
 
 {#if runs === null || images === null}

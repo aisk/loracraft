@@ -6,7 +6,7 @@
   let { run }: { run: Run } = $props()
 
   let losses = $state<number[]>([])
-  let received = 0
+  let offset = 0 // bytes of the event log already received
   let stopping = $state(false)
   let viewEpoch = $state<number | null>(null) // null follows the newest epoch
 
@@ -18,14 +18,14 @@
     let cancelled = false
     let busy = false
     losses = []
-    received = 0
+    offset = 0
     async function poll() {
       if (busy) return // a slow answer must not be requested a second time with the same offset
       busy = true
       try {
-        const { events } = await runApi.events(id, received)
+        const { events, next } = await runApi.events(id, offset)
         if (cancelled) return
-        received += events.length
+        offset = next
         const steps = events.filter((e) => e.type === 'step')
         if (steps.length) {
           // Placed by step number: a run resumed after a crash trains the steps since its last saved state again.

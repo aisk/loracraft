@@ -54,6 +54,8 @@ def test_progress_follows_the_event_log_as_it_grows(client, run):
     write_events(run["id"], {"type": "start", "total_steps": 10, "steps_per_epoch": 5}, step(1), tail='{"type": "st')
     progress = client.get(f"/api/runs/{run['id']}").json()["progress"]
     assert (progress["step"], progress["total_steps"], progress["seconds_per_step"]) == (1, 10, 1.0)
+    first = client.get(f"/api/runs/{run['id']}/events").json()
+    assert [e["type"] for e in first["events"]] == ["start", "step"]
 
     # The half-written line is completed and more follow; nothing is counted twice or lost.
     write_events(run["id"], tail='ep", "step": 2, "epoch": 1, "loss_avg": 0.1, "seconds": 2.0}\n')
@@ -61,8 +63,9 @@ def test_progress_follows_the_event_log_as_it_grows(client, run):
     progress = client.get(f"/api/runs/{run['id']}").json()["progress"]
     assert (progress["step"], progress["seconds_per_step"]) == (3, 2.0)
 
-    events = client.get(f"/api/runs/{run['id']}/events", params={"after": 2}).json()["events"]
-    assert [e["step"] for e in events] == [2, 3]
+    second = client.get(f"/api/runs/{run['id']}/events", params={"offset": first["next"]}).json()
+    assert [e["step"] for e in second["events"]] == [2, 3]
+    assert client.get(f"/api/runs/{run['id']}/events", params={"offset": second["next"]}).json()["events"] == []
 
 
 @pytest.mark.parametrize(

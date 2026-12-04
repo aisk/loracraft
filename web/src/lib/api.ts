@@ -227,8 +227,9 @@ export const runApi = {
   list: (projectId: number) => request<Run[]>(`/projects/${projectId}/runs`),
   create: (projectId: number, name: string, config: TrainSettings) =>
     request<Run>(`/projects/${projectId}/runs`, json('POST', { name, config })),
-  events: (runId: number, after: number) =>
-    request<{ status: RunStatus; events: RunEvent[] }>(`/runs/${runId}/events?after=${after}`),
+  /** Events from byte `offset` of the run's log; ask again from `next`. */
+  events: (runId: number, offset: number) =>
+    request<{ status: RunStatus; events: RunEvent[]; next: number }>(`/runs/${runId}/events?offset=${offset}`),
   stop: (runId: number) => request<{ ok: boolean }>(`/runs/${runId}/stop`, { method: 'POST' }),
   resume: (runId: number) => request<Run>(`/runs/${runId}/resume`, { method: 'POST' }),
   update: (runId: number, body: Partial<Pick<Run, 'name' | 'notes' | 'rating' | 'best_checkpoint'>>) =>
