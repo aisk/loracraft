@@ -378,7 +378,12 @@ def get_events(run_id: int, after: int = 0, conn: sqlite3.Connection = Depends(d
 def stop_run(run_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
     row = _run(conn, run_id)
     if row["status"] == "queued":
-        conn.execute("UPDATE runs SET status = 'stopped', finished_at = datetime('now') WHERE id = ?", (run_id,))
+        stopped = conn.execute(
+            "UPDATE runs SET status = 'stopped', finished_at = datetime('now') WHERE id = ? AND status = 'queued'",
+            (run_id,),
+        ).rowcount
+        if not stopped:  # the queue claimed it in the meantime: its trainer is starting
+            (run_dir(row) / "stop").touch()
     elif row["status"] == "running":
         (run_dir(row) / "stop").touch()
     return {"ok": True}

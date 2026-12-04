@@ -89,6 +89,22 @@ def test_a_run_stopped_while_queued_is_not_started(client, run, monkeypatch):
     assert row_of(run["id"])["status"] == "stopped"
 
 
+def test_a_run_claimed_while_being_stopped_is_asked_to_stop(client, run, monkeypatch):
+    # The user's stop reads the row as queued, but the queue claims it before the update lands.
+    real_run = runs._run
+
+    def claim_first(conn, run_id):
+        row = real_run(conn, run_id)
+        with db.session() as other:
+            other.execute("UPDATE runs SET status = 'running' WHERE id = ?", (run_id,))
+        return row
+
+    monkeypatch.setattr(runs, "_run", claim_first)
+    client.post(f"/api/runs/{run['id']}/stop")
+    assert row_of(run["id"])["status"] == "running"  # not marked stopped under a starting trainer
+    assert (runs.run_dir(row_of(run["id"])) / "stop").exists()
+
+
 def test_a_stopped_run_with_saved_state_can_be_resumed(client, run):
     directory = runs.run_dir(row_of(run["id"]))
     client.post(f"/api/runs/{run['id']}/stop")
