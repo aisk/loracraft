@@ -10,6 +10,7 @@
     type ModelFile,
     type Project,
     type Run,
+    type Architecture,
     type TrainerStatus,
     type TrainSettings,
   } from './api'
@@ -55,6 +56,12 @@
   ] as const
   // How much the LoRA can hold. Alpha follows at half the rank.
   const CAPACITIES = [8, 16, 32] as const
+  // Loss settings each family starts from; the other family's are reset to these on switching.
+  const FAMILY_DEFAULTS = {
+    sdxl: { min_snr_gamma: 5, noise_offset: null },
+    anima: { timestep_sampling: 'sigmoid', sigmoid_scale: 1, discrete_flow_shift: 1 },
+  } as const satisfies Record<Architecture, Partial<TrainSettings>>
+  const TIMESTEPS = ['sigmoid', 'shift', 'uniform'] as const
   const SCHEDULERS = ['cosine', 'constant', 'constant_with_warmup', 'cosine_with_restarts', 'linear'] as const
   // Rough number of steps that usually works at batch size 1, by what is being taught.
   const TARGET_STEPS = { character: 1600, style: 2400, concept: 2000 }
@@ -70,7 +77,7 @@
   function initialSettings(): TrainSettings {
     if (lastRun) {
       const inherited = structuredClone($state.snapshot(lastRun.config)) as TrainSettings
-      return { architecture: 'sdxl', text_encoder: null, vae: null, ...inherited }
+      return { architecture: 'sdxl', text_encoder: null, vae: null, ...FAMILY_DEFAULTS.anima, ...inherited }
     }
 
     const lead = project.trigger ? `${project.trigger}, ` : ''
@@ -104,8 +111,8 @@
       text_encoder_lr: 5e-5,
       lr_scheduler: 'cosine',
       lr_warmup_steps: 0,
-      min_snr_gamma: 5,
-      noise_offset: null,
+      ...FAMILY_DEFAULTS.sdxl,
+      ...FAMILY_DEFAULTS.anima,
       mixed_precision: 'fp16',
       seed: 42,
       save_every_n_epochs: 1,
@@ -156,6 +163,7 @@
     settings.base_model = path
     const model = models.find((m) => m.path === path)
     if (!model) return
+    if (model.architecture !== settings.architecture) Object.assign(settings, FAMILY_DEFAULTS[model.architecture])
     settings.architecture = model.architecture
     if (model.architecture === 'anima') {
       settings.prediction_type = 'epsilon'
@@ -267,6 +275,12 @@
   }
 
   const torchHelp = $derived(around(t().setup.torchHelp))
+
+  function chooseTimesteps(mode: TrainSettings['timestep_sampling']) {
+    settings.timestep_sampling = mode
+    // A shift of 1 moves nothing: start from a value that does.
+    if (mode === 'shift' && settings.discrete_flow_shift === 1) settings.discrete_flow_shift = 3
+  }
 
   const nullable = (value: string) => (value.trim() === '' ? null : Number(value))
 </script>
@@ -470,6 +484,21 @@
             onchange={(e) => (settings.noise_offset = nullable(e.currentTarget.value))}
           />
         </label>
+        {:else}
+        <label>
+          <span>{t().setup.timesteps}</span>
+          <select class="select select-sm"
+            value={settings.timestep_sampling}
+            onchange={(e) => chooseTimesteps(e.currentTarget.value as TrainSettings['timestep_sampling'])}
+          >
+            {#each TIMESTEPS as mode (mode)}<option value={mode}>{t().setup.timestepModes[mode]}</option>{/each}
+          </select>
+        </label>
+        {#if settings.timestep_sampling === 'sigmoid'}
+          <label><span>{t().setup.sigmoidScale}</span><input class="input input-sm" type="number" min="0.1" step="0.1" bind:value={settings.sigmoid_scale} /></label>
+        {:else if settings.timestep_sampling === 'shift'}
+          <label><span>{t().setup.flowShift}</span><input class="input input-sm" type="number" min="1" step="0.5" bind:value={settings.discrete_flow_shift} /></label>
+        {/if}
         {/if}
         <label><span>{t().setup.seed}</span><input class="input input-sm" type="number" bind:value={settings.seed} /></label>
         <label>

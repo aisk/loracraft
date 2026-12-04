@@ -361,6 +361,15 @@ const en: Messages = {
     repeats: 'Repeats per round',
     resolution: 'Training resolution',
     off: 'Off',
+    // Anima: which noise levels training dwells on.
+    timesteps: 'Training focus',
+    timestepModes: {
+      sigmoid: 'Balanced (mostly mid noise)',
+      shift: 'Composition and overall shapes (more high noise)',
+      uniform: 'Even across noise levels',
+    },
+    sigmoidScale: 'Spread',
+    flowShift: 'Shift strength',
     seed: 'Seed',
     keepTokens: 'Keep first tags in place',
     captionDropout: 'Caption dropout rate',

@@ -90,13 +90,43 @@ class TrainConfig(BaseModel):
     sample_prompts: list[SamplePrompt] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _anima_needs_its_parts(self):
+    def _fit_the_family(self):
+        """Check what the family needs, and set what it does not use to values that do nothing.
+
+        A run started from an earlier one inherits its settings, those of another family included;
+        neutral values keep the stored config honest about what was trained.
+        """
+        fields = type(self).model_fields
         if self.architecture == "anima":
             if not self.text_encoder or not self.vae:
                 raise ValueError("Anima needs its text encoder (Qwen3-0.6B) and VAE (Qwen-Image) as well as the model")
             if self.train_text_encoder:
                 raise ValueError("Training the text encoder is not supported for Anima")
+            unused = {name: SDXL_NEUTRAL.get(name, fields[name].default) for name in SDXL_ONLY}
+        else:
+            unused = {name: fields[name].default for name in ANIMA_ONLY}
+        for name, value in unused.items():
+            setattr(self, name, value)
         return self
 
     def steps_per_epoch(self, num_batches: int) -> int:
         return -(-num_batches // self.gradient_accumulation_steps)
+
+
+# Settings only one family reads (see sdxl.py and anima.py).
+ANIMA_ONLY = ("text_encoder", "timestep_sampling", "sigmoid_scale", "discrete_flow_shift")
+SDXL_ONLY = (
+    "prediction_type",
+    "zero_terminal_snr",
+    "max_token_chunks",
+    "conv_dim",
+    "conv_alpha",
+    "text_encoder_lr",
+    "min_snr_gamma",
+    "debiased_estimation",
+    "scale_v_pred_loss_like_noise_pred",
+    "noise_offset",
+    "adaptive_noise_scale",
+)
+# Where an SDXL default is a technique that is on, the value that turns it off.
+SDXL_NEUTRAL = {"min_snr_gamma": None}

@@ -341,6 +341,15 @@ const ja: Messages = {
     repeats: '1 周の繰り返し回数',
     resolution: '学習解像度',
     off: 'オフ',
+    // Anima: which noise levels training dwells on.
+    timesteps: '学習の重点',
+    timestepModes: {
+      sigmoid: 'バランス（中程度のノイズ中心）',
+      shift: '構図と全体の形を重視（高ノイズ多め）',
+      uniform: 'ノイズ量を均等に',
+    },
+    sigmoidScale: '分布の広さ',
+    flowShift: 'シフトの強さ',
     seed: 'シード',
     keepTokens: '先頭に固定するタグ数',
     captionDropout: 'キャプション全体のドロップ率',

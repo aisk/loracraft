@@ -331,6 +331,15 @@ const zh = {
     repeats: '每轮重复次数',
     resolution: '训练分辨率',
     off: '关闭',
+    // Anima: which noise levels training dwells on.
+    timesteps: '训练侧重',
+    timestepModes: {
+      sigmoid: '均衡（以中等噪声为主）',
+      shift: '偏重构图和整体形状（多练高噪声）',
+      uniform: '各噪声程度平均',
+    },
+    sigmoidScale: '分布宽度',
+    flowShift: '偏移强度',
     seed: '随机种子',
     keepTokens: '固定前几个标签',
     captionDropout: '整条标注丢弃率',

@@ -71,6 +71,29 @@ def test_anima_needs_its_text_encoder_and_vae():
     assert TrainConfig(base_model="x", images=[]).architecture == "sdxl"  # runs made before Anima existed
 
 
+def test_settings_of_the_other_family_are_turned_off():
+    sdxl = dict(min_snr_gamma=5.0, noise_offset=0.05, prediction_type="v_prediction", conv_dim=8)
+    anima = dict(timestep_sampling="shift", discrete_flow_shift=3.0, sigmoid_scale=1.5, text_encoder="te")
+
+    config = TrainConfig(architecture="anima", base_model="dit", vae="vae", images=[], **sdxl, **anima)
+    assert (config.min_snr_gamma, config.noise_offset, config.prediction_type, config.conv_dim) == (
+        None,
+        None,
+        "epsilon",
+        None,
+    )
+    assert (config.timestep_sampling, config.discrete_flow_shift, config.text_encoder) == ("shift", 3.0, "te")
+
+    config = TrainConfig(base_model="xl", images=[], **sdxl, **anima)
+    assert (config.min_snr_gamma, config.noise_offset, config.prediction_type, config.conv_dim) == (
+        5.0,
+        0.05,
+        "v_prediction",
+        8,
+    )
+    assert (config.timestep_sampling, config.discrete_flow_shift, config.text_encoder) == ("sigmoid", 1.0, None)
+
+
 def _tiny_anima():
     import torch
 

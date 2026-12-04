@@ -131,6 +131,11 @@ export interface TrainSettings {
   text_encoder_lr: number
   lr_scheduler: 'constant' | 'constant_with_warmup' | 'cosine' | 'cosine_with_restarts' | 'linear'
   lr_warmup_steps: number
+  /** Anima: how the noise levels of training are drawn. */
+  timestep_sampling: 'sigmoid' | 'shift' | 'uniform'
+  sigmoid_scale: number
+  discrete_flow_shift: number
+  /** SDXL. */
   min_snr_gamma: number | null
   noise_offset: number | null
   mixed_precision: 'no' | 'fp16' | 'bf16'
