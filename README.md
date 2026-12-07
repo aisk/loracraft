@@ -25,6 +25,7 @@ src/loracraft/
   trainer/       SDXL and Anima LoRA trainer, runs as its own process
   vendor/kohya/  code adapted from kohya-ss/sd-scripts (Apache-2.0)
 web/             Svelte frontend
+skills/          an Agent Skill for training from an AI agent
 tests/
 ```
 
@@ -88,6 +89,19 @@ well).
 User data (database, images, runs) lives in the per-user data directory, printed at startup:
 `%LOCALAPPDATA%\loracraft` on Windows, `~/Library/Application Support/loracraft` on macOS,
 `~/.local/share/loracraft` on Linux. Set `LORACRAFT_HOME` to keep it elsewhere.
+
+## Training from an AI agent
+
+An agent that can run commands, such as Claude Code, can do everything the training page does
+through LoraCraft's API: import and caption a dataset, start a training, look at the previews and
+export the best round. [`skills/loracraft`](skills/loracraft) is an
+[Agent Skill](https://agentskills.io) that tells it how; copy that folder into the agent's skills
+folder (`~/.claude/skills/` for Claude Code). It talks to LoraCraft through `lc.py`, which needs
+only Python, and starts LoraCraft when it is not running.
+
+The API answers on this machine only. Its full description is at
+`http://127.0.0.1:8600/openapi.json`; `GET /api/projects/{id}/runs/draft` gives the settings a new
+training starts from, the same as the training page opens on.
 
 ## Development
 
