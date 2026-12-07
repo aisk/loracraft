@@ -21,9 +21,9 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
-from ..trainer.config import TrainConfig, TrainImage
+from ..trainer.config import RunSettings, TrainConfig, TrainImage
 from . import db, local_tagger, system
 from .datasets import image_path
 from .system import load_settings
@@ -332,9 +332,14 @@ queue = RunQueue()
 # --- API -------------------------------------------------------------------
 
 
+class RunSettingsIn(RunSettings):
+    # A misspelt setting would otherwise be dropped without a word and its default trained instead.
+    model_config = ConfigDict(extra="forbid")
+
+
 class RunIn(BaseModel):
     name: str = ""
-    config: dict  # TrainConfig fields except `images`, which are snapshotted from the dataset
+    config: RunSettingsIn  # the images are snapshotted from the dataset
 
 
 @router.get("/projects/{project_id}/runs")
@@ -356,7 +361,7 @@ def create_run(project_id: int, body: RunIn, conn: sqlite3.Connection = Depends(
     name = body.name.strip() or f"#{count + 1}"
     try:
         config = TrainConfig(
-            **{k: v for k, v in body.config.items() if k != "images"},
+            **body.config.model_dump(),
             images=[TrainImage(path=str(image_path(i)), caption=i["caption"]) for i in images],
         )
     except ValueError as error:

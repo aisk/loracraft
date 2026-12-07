@@ -155,6 +155,17 @@ def test_impossible_settings_are_refused_when_the_run_is_created(client, run):
     assert client.post(f"/api/projects/{run['project_id']}/runs", json={"config": config}).status_code == 422
 
 
+def test_a_misspelt_setting_is_refused_rather_than_ignored(client, run):
+    config = {"base_model": run["config"]["base_model"], "learning_rate": 1e-4}
+    response = client.post(f"/api/projects/{run['project_id']}/runs", json={"config": config})
+    assert response.status_code == 422 and "learning_rate" in response.text
+
+
+def test_the_api_schema_describes_the_run_settings(client):
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    assert {"base_model", "network_dim", "sample_prompts"} <= schemas["RunSettingsIn"]["properties"].keys()
+
+
 def test_damaged_checkpoint_is_not_listed_and_does_not_break_the_list(client, tmp_path):
     (tmp_path / "damaged.safetensors").write_bytes(struct.pack("<Q", 2**62) + b"x" * 100)
     assert system.inspect_checkpoint(tmp_path / "damaged.safetensors")["kind"] is None

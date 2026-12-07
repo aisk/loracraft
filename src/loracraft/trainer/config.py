@@ -20,7 +20,9 @@ class SamplePrompt(BaseModel):
     seed: int = 0
 
 
-class TrainConfig(BaseModel):
+class RunSettings(BaseModel):
+    """Everything a run is set up with except its images, which come from the dataset when it starts."""
+
     # Model
     architecture: Literal["sdxl", "anima"] = "sdxl"
     base_model: str  # SDXL: the checkpoint; Anima: the DiT
@@ -33,7 +35,6 @@ class TrainConfig(BaseModel):
     output_name: str = Field("lora", pattern=r"^[\w.-]+$")  # becomes part of a file name
 
     # Data
-    images: list[TrainImage]
     resolution: int = Field(1024, ge=256)
     min_bucket_reso: int = Field(512, ge=64)
     max_bucket_reso: int = Field(2048, ge=64)
@@ -88,6 +89,12 @@ class TrainConfig(BaseModel):
     save_every_n_epochs: int = Field(1, ge=0)  # 0: only the final epoch
     sample_every_n_epochs: int = Field(1, ge=0)  # 0: only the baseline before training
     sample_prompts: list[SamplePrompt] = Field(default_factory=list)
+
+
+class TrainConfig(RunSettings):
+    """The full, self-contained description of one run: its settings and the images it trains on."""
+
+    images: list[TrainImage]
 
     @model_validator(mode="after")
     def _fit_the_family(self):
