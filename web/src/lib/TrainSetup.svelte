@@ -17,11 +17,12 @@
   import { countAdvice } from './guidance'
   import { around, t } from './i18n/index.svelte'
   import ModelPicker from './ModelPicker.svelte'
-  import { CAPACITIES, initialSettings, SAMPLING, samplingFor, SIZES, switchModel } from './trainSettings'
+  import { CAPACITIES, SAMPLING, samplingFor, SIZES, switchModel } from './trainSettings'
 
   let {
     project,
     images,
+    draft,
     lastRun,
     onstart,
     ongotodataset,
@@ -29,6 +30,8 @@
   }: {
     project: Project
     images: DatasetImage[]
+    /** The settings the form opens on (see drafts.py). */
+    draft: TrainSettings
     lastRun: Run | null
     onstart: (run: Run) => void
     ongotodataset: () => void
@@ -36,7 +39,7 @@
   } = $props()
 
   // svelte-ignore state_referenced_locally -- the form starts from what there is when it opens
-  let settings = $state(initialSettings(project, images, lastRun && ($state.snapshot(lastRun.config) as TrainSettings)))
+  let settings = $state(structuredClone(draft))
   let models = $state<BaseModel[]>([])
   let textEncoders = $state<ModelFile[]>([])
   let vaes = $state<ModelFile[]>([])
@@ -58,11 +61,7 @@
   loadModels().catch((e) => (error = String(e)))
   runApi
     .trainer()
-    .then((status) => {
-      trainer = status
-      // The trainer only does full precision on Apple Silicon: show what will actually happen.
-      if (status.device === 'mps') settings.mixed_precision = 'no'
-    })
+    .then((status) => (trainer = status))
     .catch((e) => (error = String(e)))
 
   function pickModel(path: string) {

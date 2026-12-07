@@ -66,14 +66,22 @@
   {#if resumeError}
     <div class="banner failed"><span>{resumeError}</span></div>
   {/if}
+  <!-- Asked for each time the form opens: after a run it starts from that run's settings. -->
+  {#await runApi.draft(project.id)}
+    <div class="reading muted">{t().common.loading}</div>
+  {:then draft}
     <TrainSetup
       {project}
       {images}
+      draft={draft.config}
       lastRun={last}
       onstart={refresh}
       {ongotodataset}
       onimageschange={loadImages}
     />
+  {:catch error}
+    <div class="reading muted">{String(error)}</div>
+  {/await}
 {/if}
 
 <style>

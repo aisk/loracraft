@@ -145,6 +145,15 @@ export interface TrainSettings {
   sample_prompts: SamplePrompt[]
 }
 
+/** What a new run starts from: the last run's settings, or what suits the project. */
+export interface RunDraft {
+  config: TrainSettings
+  num_images: number
+  total_steps: number
+  /** What would stop the run from starting or make it go badly. */
+  problems: string[]
+}
+
 export type RunStatus = 'queued' | 'running' | 'done' | 'stopped' | 'failed'
 
 export interface Run {
@@ -225,6 +234,7 @@ export interface Settings {
 
 export const runApi = {
   list: (projectId: number) => request<Run[]>(`/projects/${projectId}/runs`),
+  draft: (projectId: number) => request<RunDraft>(`/projects/${projectId}/runs/draft`),
   create: (projectId: number, name: string, config: TrainSettings) =>
     request<Run>(`/projects/${projectId}/runs`, json('POST', { name, config })),
   /** Events from byte `offset` of the run's log; ask again from `next`. */

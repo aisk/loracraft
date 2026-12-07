@@ -193,9 +193,13 @@ def search_roots(model_dirs: list[str]) -> tuple[list[Path], list[str]]:
 @router.get("/models")
 def list_models(conn: sqlite3.Connection = Depends(db.get_db)):
     """Base models found in the configured model folders, and the text encoders and VAEs Anima needs."""
+    return find_models(load_settings(conn).model_dirs)
+
+
+def find_models(model_dirs: list[str]) -> dict:
     found: dict[str, list[dict]] = {"models": [], "text_encoders": [], "vaes": []}
     lists = {"sdxl": "models", "anima": "models", "qwen3_06b": "text_encoders", "qwen_image_vae": "vaes"}
-    roots, missing_dirs = search_roots(load_settings(conn).model_dirs)
+    roots, missing_dirs = search_roots(model_dirs)
     seen = set()
     for root in roots:
         for file in sorted(root.rglob("*.safetensors")):

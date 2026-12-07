@@ -1,17 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { BaseModel, DatasetImage, Project, TrainSettings } from './api'
-import { FAMILY_DEFAULTS, initialSettings, SAMPLING, samplingFor, switchModel } from './trainSettings'
-
-const project: Project = { id: 1, name: 'My Hero!', kind: 'character', trigger: 'tok', notes: '', created_at: '' }
-
-const image = (id: number, caption: string): DatasetImage => ({
-  id,
-  project_id: 1,
-  filename: `${id}.png`,
-  width: 1024,
-  height: 1024,
-  caption,
-})
+import type { BaseModel, TrainSettings } from './api'
+import { FAMILY_DEFAULTS, SAMPLING, samplingFor, switchModel } from './trainSettings'
 
 const model = (path: string, architecture: BaseModel['architecture'], extra: Partial<BaseModel> = {}): BaseModel => ({
   path,
@@ -23,51 +12,45 @@ const model = (path: string, architecture: BaseModel['architecture'], extra: Par
   ...extra,
 })
 
-describe('initialSettings', () => {
-  it('starts a fresh project from what suits it', () => {
-    const images = Array.from({ length: 20 }, (_, i) => image(i, 'tok, red hair, smile'))
-    const settings = initialSettings(project, images, null)
-    expect(settings.architecture).toBe('sdxl')
-    expect(settings.output_name).toBe('My_Hero_')
-    expect(settings.network_dim).toBe(16)
-    expect(settings.network_alpha).toBe(8)
-    // 1600 target steps over ten rounds of twenty images.
-    expect(settings.repeats).toBe(8)
-    expect(settings.keep_tokens).toBe(1)
-    expect(settings.shuffle_caption).toBe(true)
-    expect(settings.min_snr_gamma).toBe(5)
-    expect(settings.timestep_sampling).toBe('sigmoid')
-    expect(settings.sample_prompts).toHaveLength(2)
-    expect(settings.sample_prompts[0].prompt.startsWith('tok, ')).toBe(true)
-    expect(settings.sample_prompts[0].negative_prompt).toBe(SAMPLING.sdxl.negative)
-  })
-
-  it('does not shuffle captions written as sentences', () => {
-    const images = [image(1, 'a girl with long red hair stands in the rain, holding an umbrella')]
-    expect(initialSettings(project, images, null).shuffle_caption).toBe(false)
-  })
-
-  it('inherits the last run, without sharing its objects', () => {
-    const last = initialSettings(project, [], null)
-    last.unet_lr = 3e-4
-    last.base_model = '/models/a.safetensors'
-    const settings = initialSettings(project, [], last)
-    expect(settings).toEqual(last)
-    settings.sample_prompts[0].prompt = 'changed'
-    expect(last.sample_prompts[0].prompt).not.toBe('changed')
-  })
-
-  it('gives a run from before Anima the fields it lacks', () => {
-    const old = initialSettings(project, [], null) as Partial<TrainSettings>
-    delete old.architecture
-    delete old.text_encoder
-    delete old.vae
-    delete old.timestep_sampling
-    delete old.sigmoid_scale
-    delete old.discrete_flow_shift
-    const settings = initialSettings(project, [], old as TrainSettings)
-    expect(settings).toMatchObject({ architecture: 'sdxl', text_encoder: null, vae: null, ...FAMILY_DEFAULTS.anima })
-  })
+// A form as the server's draft opens it (see drafts.py).
+const draft = (): TrainSettings => ({
+  architecture: 'sdxl',
+  base_model: '',
+  text_encoder: null,
+  vae: null,
+  prediction_type: 'epsilon',
+  zero_terminal_snr: false,
+  output_name: 'hero',
+  resolution: 1024,
+  repeats: 8,
+  shuffle_caption: true,
+  keep_tokens: 1,
+  caption_dropout_rate: 0,
+  network_dim: 16,
+  network_alpha: 8,
+  epochs: 10,
+  batch_size: 1,
+  optimizer: 'adamw',
+  unet_lr: 1e-4,
+  train_text_encoder: false,
+  text_encoder_lr: 5e-5,
+  lr_scheduler: 'cosine',
+  lr_warmup_steps: 0,
+  ...FAMILY_DEFAULTS.sdxl,
+  ...FAMILY_DEFAULTS.anima,
+  mixed_precision: 'fp16',
+  seed: 42,
+  save_every_n_epochs: 1,
+  sample_every_n_epochs: 1,
+  sample_prompts: [0, 1].map((i) => ({
+    prompt: 'tok, solo',
+    negative_prompt: SAMPLING.sdxl.negative,
+    width: 832,
+    height: 1216,
+    steps: SAMPLING.sdxl.steps,
+    cfg_scale: SAMPLING.sdxl.cfg_scale,
+    seed: 1000 + i,
+  })),
 })
 
 describe('samplingFor', () => {
@@ -83,7 +66,7 @@ describe('samplingFor', () => {
 
 describe('switchModel', () => {
   it('resets SDXL-only settings and swaps preview defaults when moving to Anima', () => {
-    const settings = initialSettings(project, [], null)
+    const settings = draft()
     switchModel(settings, '/sdxl.safetensors', model('/sdxl.safetensors', 'sdxl', { v_prediction: true, zero_terminal_snr: true }))
     expect(settings.prediction_type).toBe('v_prediction')
     expect(settings.zero_terminal_snr).toBe(true)
@@ -111,7 +94,7 @@ describe('switchModel', () => {
   })
 
   it('restores the SDXL loss settings when moving back from Anima', () => {
-    const settings = initialSettings(project, [], null)
+    const settings = draft()
     switchModel(settings, '/anima.safetensors', model('/anima.safetensors', 'anima'))
     settings.min_snr_gamma = null
     settings.text_encoder = '/qwen.safetensors'
@@ -127,14 +110,14 @@ describe('switchModel', () => {
   })
 
   it('switches previews between Anima and its turbo model', () => {
-    const settings = initialSettings(project, [], null)
+    const settings = draft()
     switchModel(settings, '/anima.safetensors', model('/anima.safetensors', 'anima'))
     switchModel(settings, '/anima-turbo.safetensors', model('/anima-turbo.safetensors', 'anima'))
     expect(settings.sample_prompts[0]).toMatchObject({ steps: 8, cfg_scale: 1, negative_prompt: SAMPLING.animaTurbo.negative })
   })
 
   it('only records the path of a model it does not know', () => {
-    const settings = initialSettings(project, [], null)
+    const settings = draft()
     const before = structuredClone(settings)
     switchModel(settings, '/gone.safetensors', undefined)
     expect(settings).toEqual({ ...before, base_model: '/gone.safetensors' })
