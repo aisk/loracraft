@@ -180,6 +180,8 @@ export interface Run {
     cache_done: number
     error: string | null
   }
+  /** The run's folder on this machine: checkpoints/ and samples/ are in it. */
+  directory: string
   checkpoints: string[]
   samples: string[]
   /** Ended early with its state saved: training can carry on from where it stopped. */

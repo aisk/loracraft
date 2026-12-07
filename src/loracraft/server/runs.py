@@ -140,6 +140,9 @@ def _summary(row: sqlite3.Row) -> dict:
     data["config"] = copy.deepcopy(config)
     with _progress_lock:
         data["progress"] = _progress.setdefault(str(directory), _Progress()).read(directory)
+    # Where the files are, so that a program on this machine can open them: checkpoints/<name> and
+    # samples/<name> under it. Previews are named e<round>_p<prompt>.png; round 0 is before training.
+    data["directory"] = str(directory)
     data["checkpoints"] = sorted(p.name for p in (directory / "checkpoints").glob("*.safetensors"))
     data["samples"] = sorted(p.name for p in (directory / "samples").glob("*.png"))
     data["resumable"] = _resumable(row)

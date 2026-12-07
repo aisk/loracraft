@@ -155,6 +155,15 @@ def test_impossible_settings_are_refused_when_the_run_is_created(client, run):
     assert client.post(f"/api/projects/{run['project_id']}/runs", json={"config": config}).status_code == 422
 
 
+def test_a_run_says_where_its_files_are(client, run):
+    directory = runs.run_dir(row_of(run["id"]))
+    (directory / "samples").mkdir()
+    (directory / "samples" / "e001_p00.png").write_bytes(b"")
+    summary = client.get(f"/api/runs/{run['id']}").json()
+    assert summary["directory"] == str(directory)
+    assert summary["samples"] == ["e001_p00.png"]
+
+
 def test_a_misspelt_setting_is_refused_rather_than_ignored(client, run):
     config = {"base_model": run["config"]["base_model"], "learning_rate": 1e-4}
     response = client.post(f"/api/projects/{run['project_id']}/runs", json={"config": config})
