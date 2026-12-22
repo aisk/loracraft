@@ -166,11 +166,12 @@
   // Pictures waiting for a decision, or kept and not added yet: looked up when the panel is closed
   // and nothing is being drawn, since that is when they may have changed.
   let toPick = $state(0)
+  const projectId = $derived(project.id) // the project itself is a new object at every poll
   const drawing = $derived(!!project.active_generations)
   $effect(() => {
     if (generating !== null || drawing) return
     generationApi
-      .candidates(project.id)
+      .candidates(projectId)
       .then((candidates) => {
         const counts = tally(candidates, new Set())
         toPick = counts.undecided + counts.kept

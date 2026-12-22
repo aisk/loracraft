@@ -93,17 +93,20 @@
   }
 
   let pendingExport = $state<string | null>(null)
-  let notesTimer: ReturnType<typeof setTimeout> | undefined
-  let releaseNotes = () => {}
+  let pendingNotes: { runId: number; timer: ReturnType<typeof setTimeout>; save: () => void; release: () => void } | null = null
   function saveNotes(value: string) {
     // The text box is the truth while typing: the answer to a save must never be written back into
     // it, nor a list polled before the save went through.
     const target = run!
     target.notes = value
-    if (notesTimer) (clearTimeout(notesTimer), releaseNotes())
-    const release = (releaseNotes = projectRuns.hold())
-    notesTimer = setTimeout(async () => {
-      notesTimer = undefined
+    if (pendingNotes) {
+      clearTimeout(pendingNotes.timer)
+      if (pendingNotes.runId === target.id) pendingNotes.release()
+      else pendingNotes.save() // of the run shown before
+    }
+    const release = projectRuns.hold()
+    const save = async () => {
+      if (pendingNotes?.save === save) pendingNotes = null
       try {
         await runApi.update(target.id, { notes: value })
       } catch (error) {
@@ -111,7 +114,8 @@
       } finally {
         release()
       }
-    }, 500)
+    }
+    pendingNotes = { runId: target.id, timer: setTimeout(save, 500), save, release }
   }
 
   async function resume() {

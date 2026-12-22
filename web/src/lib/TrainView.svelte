@@ -12,6 +12,8 @@
     ongotoresults,
   }: { project: Project; ongotodataset: () => void; ongotoresults: (runId: number) => void } = $props()
 
+  // The project itself is a new object each time the list is polled: what depends on it would start anew.
+  const projectId = $derived(project.id)
   const runs = $derived(projectRuns.list)
   let images = $state<DatasetImage[] | null>(null)
   let dismissed = $state<number | null>(null) // id of the finished run whose banner was closed
@@ -67,7 +69,7 @@
     <div class="banner failed"><span>{resumeError}</span></div>
   {/if}
   <!-- Asked for each time the form opens: after a run it starts from that run's settings. -->
-  {#await runApi.draft(project.id)}
+  {#await runApi.draft(projectId)}
     <div class="reading muted">{t().common.loading}</div>
   {:then draft}
     <TrainSetup

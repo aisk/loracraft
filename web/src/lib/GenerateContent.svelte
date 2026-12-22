@@ -66,15 +66,18 @@
   let preview = $state<GenerationPreview | null>(null)
   let previewError = $state('')
   let asked = 0
+  const trigger = $derived(project.trigger) // the project itself is a new object at every poll
+  const projectId = $derived(project.id)
   $effect(() => {
     const body = JSON.parse(JSON.stringify(fullRequest(form))) as ReturnType<typeof fullRequest>
-    void project.trigger // it is part of the captions shown
+    void trigger // it is part of the captions shown
     if (total > MAX_IMAGES) return
+    const id = projectId
     const mine = ++asked
     const timer = setTimeout(
       async () => {
         try {
-          const answer = await generationApi.preview(project.id, body)
+          const answer = await generationApi.preview(id, body)
           if (mine === asked) (preview = answer), (previewError = '')
         } catch (e) {
           if (mine === asked) previewError = String(e)
