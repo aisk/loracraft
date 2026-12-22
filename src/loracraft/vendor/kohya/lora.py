@@ -13,7 +13,7 @@ from typing import List, Optional
 import torch
 
 from .hashing import precalculate_safetensors_hashes
-from .sdxl_keys import convert_diffusers_to_sai
+from .sdxl_keys import convert_diffusers_to_sai, kohya_text_encoder_key
 
 logger = logging.getLogger(__name__)
 
@@ -261,7 +261,7 @@ class LoRANetwork(torch.nn.Module):
         state_dict = {}
         for key, v in self.state_dict().items():
             v = v.detach().clone().to("cpu")
-            state_dict[key] = v.to(dtype) if dtype is not None else v
+            state_dict[kohya_text_encoder_key(key)] = v.to(dtype) if dtype is not None else v
         if self.sai_keys:
             state_dict = convert_diffusers_to_sai(state_dict)
 

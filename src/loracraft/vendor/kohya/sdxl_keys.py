@@ -1,6 +1,7 @@
 # Adapted from kohya-ss/sd-scripts library/sdxl_model_util.py and networks/lora.py (Apache-2.0).
 # Modified: see README.md.
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -119,3 +120,11 @@ def convert_diffusers_to_sai(weights_sd: dict) -> dict:
                 logger.warning("Key %s is not found in unet_conversion_map", k)
         converted[new_key] = v
     return converted
+
+
+def kohya_text_encoder_key(key: str) -> str:
+    """`lora_te1_encoder_...` as `lora_te1_text_model_encoder_...`, the name every other program knows.
+
+    Transformers 5 has no `text_model` level in CLIPTextModel, so names made from its modules lack it.
+    """
+    return re.sub(r"^(lora_te\d_)(?=encoder_)", r"\1text_model_", key)
