@@ -10,6 +10,7 @@ generator/config.py for what is in it). An image is ready when its file exists.
 
 import hashlib
 import json
+import os
 import random
 import re
 import shutil
@@ -106,7 +107,11 @@ def _spaced(tag: str) -> str:
 
 def _fixed_tags(request: GenerationIn) -> list[str]:
     # Taken literally, but someone used to prompts may already have escaped `miku \(vocaloid\)`.
-    return split_tags(join_tags([_spaced(t) for tag in request.fixed_tags for t in split_tags(_unescape(tag))]))
+    tags = [t for tag in request.fixed_tags for t in split_tags(_unescape(tag))]
+    first = {}  # of the spellings of one tag
+    for tag in tags:
+        first.setdefault(_spaced(tag).lower(), tag)
+    return list(first.values())
 
 
 def _unescape(tag: str) -> str:
@@ -114,7 +119,7 @@ def _unescape(tag: str) -> str:
 
 
 def _is_subject(tag: str) -> bool:
-    return scenes.SUBJECT_TAG.fullmatch(tag.lower()) is not None
+    return scenes.SUBJECT_TAG.fullmatch(_spaced(tag).lower()) is not None
 
 
 def _resolve(request: GenerationIn, kind: ProjectKind) -> GenerationIn:
@@ -133,6 +138,8 @@ def _resolve(request: GenerationIn, kind: ProjectKind) -> GenerationIn:
 
 def plan(request: GenerationIn, kind: ProjectKind) -> list[Planned]:
     """Every image of a resolved request, the user's own prompts first."""
+    # Drawn as written, since a LoRA's trigger word may be spelt like `some_name`; compared and
+    # captioned as the vocabulary and the captions spell tags.
     fixed = request.fixed_tags
     traits = [tag for tag in fixed if not _is_subject(tag)]
     contents: list[tuple[str, list[str], tuple[int, int]]] = []  # prompt syntax, tags, size
@@ -140,19 +147,21 @@ def plan(request: GenerationIn, kind: ProjectKind) -> list[Planned]:
     for prompt in request.own_prompts:
         tags = [_spaced(tag) for tag in split_tags(prompt_syntax.strip(prompt))]
         mentioned = {tag.lower() for tag in tags}
-        added = [tag for tag in fixed if tag.lower() not in mentioned]
+        added = [tag for tag in fixed if _spaced(tag).lower() not in mentioned]
         content = ", ".join([*map(prompt_syntax.escape, added), prompt])
         for _ in range(request.images_per_prompt):
-            contents.append((content, added + tags, scenes.SIZES[len(contents) % len(scenes.SIZES)]))
+            contents.append((content, [*map(_spaced, added), *tags], scenes.SIZES[len(contents) % len(scenes.SIZES)]))
 
     # A character is in every picture of it, and so is a concept.
     nobody = kind == "style"
-    for scene in scenes.compose(request.preset, request.direction, request.count, request.seed, fixed, nobody):
+    spaced = [_spaced(tag) for tag in fixed]
+    for scene in scenes.compose(request.preset, request.direction, request.count, request.seed, spaced, nobody):
         subject = scene.slots["subject"]
-        tags = subject + traits + scene.tags[len(subject) :]
-        contents.append((", ".join(map(prompt_syntax.escape, tags)), tags, scene.size))
+        rest = scene.tags[len(subject) :]
+        content = ", ".join(map(prompt_syntax.escape, subject + traits + rest))
+        contents.append((content, [*subject, *map(_spaced, traits), *rest], scene.size))
 
-    left_out = set() if kind == "style" else {tag.lower() for tag in traits}
+    left_out = set() if kind == "style" else {_spaced(tag).lower() for tag in traits}
     planned = []
     for style in request.styles:
         # Also when an own prompt repeats part of it. Not the subject, which is no matter of style.
@@ -256,6 +265,8 @@ def draft(project_id: int, base_model: str = "", conn: sqlite3.Connection = Depe
         if request.source is None:
             problems.append("Anima needs its text encoder (Qwen3-0.6B) and VAE (Qwen-Image) in the model folders")
         else:
+            if before and before.architecture == request.source.architecture:
+                request.source.loras = before.loras
             old = model_defaults(before) if before else {"sampling": None, "negative": "", "style": ""}
             new = model_defaults(request.source)
             if old["sampling"] != new["sampling"]:
@@ -263,6 +274,8 @@ def draft(project_id: int, base_model: str = "", conn: sqlite3.Connection = Depe
             if request.negative in ("", old["negative"]):
                 request.negative = new["negative"]
             request.styles = [new["style"] if s in ("", old["style"]) else s for s in request.styles]
+    if request.source:
+        problems += [f"LoRA not found: {x.path}" for x in request.source.loras if not Path(x.path).is_file()]
     if not system.trainer_status()["ready"]:
         problems.append("This Python environment has no PyTorch that can use a GPU")
     return {"request": request, "problems": problems}
@@ -322,6 +335,13 @@ def _batch(conn: sqlite3.Connection, batch_id: int) -> sqlite3.Row:
 
 def _check_ready(source: LocalSource) -> None:
     _check_model_files(source)
+    if len({os.path.normcase(os.path.abspath(lora.path)) for lora in source.loras}) < len(source.loras):
+        raise HTTPException(400, "The same LoRA is listed more than once")
+    for lora in source.loras:
+        if not Path(lora.path).is_file():
+            raise HTTPException(400, f"LoRA not found: {lora.path}")
+        if system.inspect_checkpoint(Path(lora.path))["kind"] != f"{source.architecture}_lora":
+            raise HTTPException(400, f"Not a LoRA for this kind of model, or of a kind not supported: {lora.path}")
     if not system.trainer_status()["ready"]:
         raise HTTPException(400, f"No PyTorch with GPU support in the Python environment of {sys.executable}")
 

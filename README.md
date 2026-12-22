@@ -99,7 +99,8 @@ To carry a look from one model over to another, for example from an SDXL checkpo
 project's images can be drawn by the model that has the look:
 
 1. **The look**: choose the model and write the style as a prompt (artist and medium tags, quality
-   tags). Several styles can be tried on the same few contents and seeds.
+   tags). Several styles can be tried on the same few contents and seeds. Where the model needs help,
+   add LoRAs for a style or a character on top of it.
 2. **The content**: written by you, one prompt per line, or made up from a preset: *varied* (other
    people and places in every image, some with nobody in them) or *character* (you give the
    permanent traits, everything else varies), in an everyday, fantasy, science fiction or nature
@@ -111,9 +112,12 @@ that they bind to the trigger word. A style LoRA wants many characters and scene
 learns that character too.
 
 Prompts take the WebUI's weight syntax: `(x)`, `(x:1.2)`, `[x]`, and `\(` `\)` for real parentheses.
-For Anima the weights are removed, since it does not know them. LoRAs in prompts are not supported.
+For Anima the weights are removed, since it does not know them. `<lora:…>` in prompts is ignored:
+LoRAs are chosen beside the model, from ComfyUI's `loras` folder or any other model folder. They have
+to be plain LoRAs for the same architecture, not LoKr, LoHa or DoRA.
 Images are drawn when the GPU is free, in turn with trainings, and a batch that was stopped can be
-continued. Check the licence of the model you draw with: some restrict training on its images.
+continued. Check the licences of the model and LoRAs you draw with: some restrict
+training on their images.
 
 ## Training from an AI agent
 

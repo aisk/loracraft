@@ -14,6 +14,7 @@ import {
   promptParts,
   removeStyle,
   restoreForm,
+  samePath,
   tally,
   trialCovers,
   trialRequest,
@@ -30,6 +31,7 @@ const source = (base_model: string): GenerationRequest['source'] => ({
   text_encoder: null,
   prediction_type: 'epsilon',
   zero_terminal_snr: false,
+  loras: [],
 })
 
 const request = (changes: Partial<GenerationRequest> = {}): GenerationRequest => ({
@@ -111,6 +113,29 @@ describe('the form', () => {
     expect(form.sampling.steps).toBe(40)
     ;(form.sampling as { cfg_scale: number | null }).cfg_scale = null
     expect(fullRequest(form).sampling).toEqual({ sampler: 'euler_a', steps: 40, cfg_scale: 5.5 })
+  })
+
+  it('sends the LoRAs that fit the model, and keeps the others for later', () => {
+    const form = formFrom(request({ source: { ...source('a')!, loras: [{ path: 'x', weight: 0.8 }] } }))
+    form.loras.push({ path: 'y', weight: null, architecture: 'anima' })
+    expect(fullRequest(form).source?.loras).toEqual([{ path: 'x', weight: 0.8 }])
+    followModel(form, 'b', request({ source: { ...source('b')!, architecture: 'anima' } }))
+    expect(fullRequest(form).source?.loras).toEqual([{ path: 'y', weight: 1 }])
+    expect(restoreForm({ ...form, loras: undefined }, formFrom(request())).loras).toEqual([])
+  })
+
+  it('knows a file by other spellings of its path', () => {
+    expect(samePath('E:\\loras\\A.safetensors', 'e:/loras/a.safetensors')).toBe(true)
+    expect(samePath('E:\\loras\\A.safetensors', 'e:/loras/b.safetensors')).toBe(false)
+    expect(samePath(undefined, undefined)).toBe(false)
+  })
+
+  it('needs a new trial after a LoRA was changed, and takes them over from a trial', () => {
+    const form = formFrom(request())
+    const trial = trialRequest({ ...form, loras: [{ path: 'x', weight: 0.8, architecture: 'sdxl' }] })
+    expect(trialCovers(trial, form)).toBe(false)
+    useTrialStyle(form, trial, 'best quality')
+    expect(trialCovers(trial, form)).toBe(true)
   })
 
   it('tidies prompts as the server does', () => {

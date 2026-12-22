@@ -20,15 +20,28 @@ export type GenerateStep = (typeof GENERATE_STEPS)[number]
 export const DIRECTIONS = ['any', 'everyday', 'fantasy', 'scifi', 'nature'] as const
 export const SAMPLERS = ['euler_a', 'dpmpp_2m_karras', 'euler'] as const
 export const MAX_STYLES = 8
+export const MAX_LORAS = 8
 export const MAX_IMAGES = 1000 // of one batch, as on the server
 
 // --- The form ---
+
+/** A LoRA to draw with. It is kept, but not used, while a model of another architecture is chosen. */
+export interface FormLora {
+  path: string
+  weight: number | null
+  architecture: GenerationSource['architecture']
+}
+
+const lorasOf = (source: GenerationSource | null): FormLora[] =>
+  (source?.loras ?? []).map((lora) => ({ ...lora, architecture: source!.architecture }))
 
 /** The answers as they are typed: lists are text, and number fields may be empty for a moment. */
 export interface GenerationForm {
   /** The model chosen; `source` is null while files it needs are missing. */
   model: string
   source: GenerationSource | null
+  /** These count, not those in `source`. */
+  loras: FormLora[]
   sampling: GenerationRequest['sampling']
   negative: string
   /** Looks to compare; the pictures are drawn with styles[chosen]. */
@@ -52,6 +65,7 @@ export function formFrom(request: GenerationRequest, seed = randomSeed()): Gener
   return {
     model: request.source?.base_model ?? '',
     source: request.source,
+    loras: lorasOf(request.source),
     sampling: request.sampling,
     negative: request.negative,
     styles: request.styles,
@@ -77,6 +91,7 @@ export function restoreForm(saved: unknown, fresh: GenerationForm): GenerationFo
     const same = typeof value === typeof fresh[key] || (nullable && value === null)
     if (same && (value !== null || nullable)) (form as Record<string, unknown>)[key] = value
   }
+  if (!Array.isArray(form.loras)) form.loras = fresh.loras
   if (!Array.isArray(form.styles) || !form.styles.length) form.styles = fresh.styles
   form.suggested = { ...fresh.suggested, ...form.suggested }
   form.chosen = clamp(form.chosen, 0, form.styles.length - 1, 0)
@@ -123,7 +138,12 @@ export const plannedImages = (form: GenerationForm) =>
 export function fullRequest(form: GenerationForm): GenerationRequest {
   return {
     purpose: 'full',
-    source: form.source,
+    source: form.source && {
+      ...form.source,
+      loras: form.loras
+        .filter((lora) => lora.architecture === form.source!.architecture)
+        .map(({ path, weight }) => ({ path, weight: Math.min(2, Math.max(-2, weight ?? 1)) })),
+    },
     sampling: {
       sampler: form.sampling.sampler,
       steps: clamp(form.sampling.steps, 1, 150, form.suggested.sampling.steps),
@@ -169,13 +189,21 @@ export function trialRequest(form: GenerationForm): GenerationRequest {
   }
 }
 
-const sameModel = (a: string | undefined, b: string | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase()
+/** A Windows path in one spelling: programs that use the API may write `c:/loras/a` for `C:\\loras\\a`. */
+const pathKey = (path: string) => path.replaceAll('\\', '/').toLowerCase()
+export const samePath = (a: string | undefined, b: string | undefined) => !!a && !!b && pathKey(a) === pathKey(b)
+
+const sameLoras = (a: GenerationSource | null, b: GenerationSource | null) => {
+  const key = (source: GenerationSource | null) => (source?.loras ?? []).map((l) => `${pathKey(l.path)}:${l.weight}`).join('|')
+  return key(a) === key(b)
+}
 
 /** Whether this trial already shows every look in the form, drawn as the form would draw it now. */
 export function trialCovers(trial: GenerationRequest, form: GenerationForm): boolean {
   const now = trialRequest(form)
   return (
-    sameModel(trial.source?.base_model, now.source?.base_model) &&
+    samePath(trial.source?.base_model, now.source?.base_model) &&
+    sameLoras(trial.source, now.source) &&
     sameSampling(trial.sampling, now.sampling) &&
     tidy(trial.negative) === tidy(now.negative) &&
     now.styles.every((style) => trial.styles.includes(style))
@@ -187,6 +215,8 @@ export function useTrialStyle(form: GenerationForm, trial: GenerationRequest, st
   if (trial.source) {
     form.source = trial.source
     form.model = trial.source.base_model
+    const { architecture } = trial.source
+    form.loras = [...form.loras.filter((lora) => lora.architecture !== architecture), ...lorasOf(trial.source)]
   }
   form.sampling = trial.sampling
   form.negative = trial.negative
@@ -206,7 +236,6 @@ export function removeStyle(form: GenerationForm, index: number) {
 }
 
 /** What to say about the look, and what about the contents. */
-export const LOOK_WARNINGS: GenerationWarning[] = ['subject_in_style']
 export const TRAIT_WARNINGS: GenerationWarning[] = ['single_character', 'not_described', 'subject_not_counted']
 
 /** Where the answers about who is in the pictures differ by what the LoRA is to learn. */
@@ -247,7 +276,7 @@ export const drawnSignature = (batches: GenerationBatch[]) =>
 
 /** Seconds that `images` will take, going by the last batch drawn with the same model; null if none was. */
 export function estimateSeconds(batches: GenerationBatch[], model: string, images: number): number | null {
-  const known = batches.find((b) => b.seconds_per_image !== null && sameModel(b.request.source?.base_model, model))
+  const known = batches.find((b) => b.seconds_per_image !== null && samePath(b.request.source?.base_model, model))
   return known ? known.seconds_per_image! * images : null
 }
 

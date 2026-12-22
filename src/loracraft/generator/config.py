@@ -13,6 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 Sampler = Literal["euler_a", "dpmpp_2m_karras", "euler"]
 
 
+class LoraFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str
+    weight: float = Field(1.0, ge=-2, le=2)
+
+
 class LocalSource(BaseModel):
     """A base model on this machine, drawn with by diffusers."""
 
@@ -25,6 +32,7 @@ class LocalSource(BaseModel):
     text_encoder: str | None = None  # Anima: the Qwen3-0.6B text encoder, required
     prediction_type: Literal["epsilon", "v_prediction"] = "epsilon"
     zero_terminal_snr: bool = False
+    loras: list[LoraFile] = Field([], max_length=8)  # for this architecture, on top of the base model
 
     @model_validator(mode="after")
     def _complete(self):

@@ -248,7 +248,15 @@ const en: Messages = {
     addStyle: 'Add another to compare',
     removeStyle: 'Remove this one',
     useStyle: 'Use this one',
-    loraInStyle: 'The <lora:…> in the style has no effect: pictures are drawn with the model alone.',
+    loraTitle: 'LoRAs on top (optional)',
+    loraAdd: 'Add a LoRA…',
+    loraStrength: 'Strength',
+    loraRemove: 'Remove this LoRA',
+    loraTags: 'Most common tags in its training:',
+    loraMissing: 'This file is gone. Remove it to start drawing.',
+    loraHelp: 'When the model alone does not get it right, let a style or character LoRA help. A style’s trigger word goes into the style below, a character’s into the character’s traits in the next step.',
+    loraNone: 'No LoRA for this kind of model was found. Add the folder that holds them (such as ComfyUI’s models/loras) to the model folders in the settings.',
+    loraInStyle: 'The <lora:…> in the style has no effect. Choose the LoRA under “LoRAs on top” above.',
     subjectInStyle:
       'The style contains tags such as 1girl that say who is in the picture. Here they would apply to every image; move them to the next step.',
 

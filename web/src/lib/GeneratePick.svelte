@@ -262,7 +262,7 @@
       <section>
         <header>
           <p class="which" title={batch.request.styles[0]}>
-            <strong>{modelName(batch.request.source?.base_model)}</strong>
+            <strong>{[batch.request.source?.base_model, ...(batch.request.source?.loras ?? []).map((lora) => lora.path)].map(modelName).join(' + ')}</strong>
             <span class="mono">{batch.request.styles[0]}</span>
           </p>
           <span class="muted num state">

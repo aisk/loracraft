@@ -1,8 +1,11 @@
 import json
+from pathlib import Path
 
 import pytest
+import torch
 from fastapi.testclient import TestClient
 from PIL import Image
+from safetensors.torch import save_file
 
 from loracraft.generator.config import GenerationConfig
 from loracraft.server import db, generation, gpu_queue, runs, system
@@ -109,6 +112,70 @@ def test_fixed_tags_with_underscores_are_the_same_tags():
         assert "blue hair" in image.prompt.replace("_", " ")
         assert not {"blue hair", "blue_hair", "school uniform"} & set(image.caption.split(", "))
         assert not {"robe", "sundress", "jacket"} & set(image.caption.split(", "))  # no second outfit
+
+
+def lora_file(path, width=2048, tags=None):
+    layer = {"lora_unet_input_blocks_4_1_transformer_blocks_0_attn2_to_k.lora_down.weight": torch.zeros(1, width)}
+    save_file(layer, path, {"ss_tag_frequency": json.dumps({"5_x": tags})} if tags else None)
+    return {"path": str(path), "weight": 0.8}
+
+
+def test_loras_are_found_with_the_tags_they_were_trained_on(tmp_path):
+    (tmp_path / "checkpoints").mkdir()
+    (tmp_path / "loras").mkdir()
+    lora_file(tmp_path / "loras" / "a.safetensors", tags={"1girl": 3, "seras": 9})
+    lora_file(tmp_path / "loras" / "sd15.safetensors", width=768)
+    (found,) = system.find_models([str(tmp_path / "checkpoints")])["loras"]
+    assert (found["name"], found["architecture"], found["tags"]) == ("a", "sdxl", ["seras", "1girl"])
+
+
+def test_a_batch_is_drawn_with_the_loras_that_fit(client, model, tmp_path, monkeypatch):
+    listed = {"path": model["base_model"], "architecture": "sdxl", "v_prediction": False, "zero_terminal_snr": False}
+    monkeypatch.setattr(system, "find_models", lambda dirs: {"models": [listed], "text_encoders": [], "vaes": []})
+    project_id = new_project(client)
+    lora = lora_file(tmp_path / "a.safetensors")
+    batch = new_batch(client, project_id, model | {"loras": [lora]})
+    config = json.loads((generation.batch_dir(row_of(batch["id"])) / "config.json").read_text(encoding="utf-8"))
+    assert config["source"]["loras"] == [lora]
+    body = {"source": model | {"loras": [lora, lora]}, "own_prompts": ["a cat"]}
+    assert client.post(f"/api/projects/{project_id}/generations", json=body).status_code == 400
+    Path(lora["path"]).unlink()
+    assert any("LoRA" in p for p in client.get(f"/api/projects/{project_id}/generations/draft").json()["problems"])
+    for path in (tmp_path / "gone.safetensors", lora_file(tmp_path / "sd15.safetensors", width=768)["path"]):
+        body = {"source": model | {"loras": [{"path": str(path)}]}, "own_prompts": ["a cat"]}
+        assert client.post(f"/api/projects/{project_id}/generations", json=body).status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("layer", "extra", "kind"),
+    [
+        ("unet.down_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k.lora_A.weight", None, "sdxl_lora"),
+        ("base_model.model.up_blocks.0.attentions.0.transformer_blocks.0.attn2.to_k.lora_A.weight", None, "sdxl_lora"),
+        ("transformer.transformer_blocks.0.attn2.to_k.lora_A.weight", None, None),  # a video model
+        ("diffusion_model.blocks.0.cross_attn.k_proj.lora_A.weight", None, "anima_lora"),
+        ("lora_unet_blocks_0_self_attn_q_proj.lora_down.weight", "x.lora_mid.weight", None),
+        ("lora_unet_blocks_0_self_attn_q_proj.lora_down.weight", "x.dora_scale", None),
+        ("lora_unet_blocks_0_self_attn_q_proj.lora_down.weight", "bundle_emb.x.string_to_param.*", None),
+    ],
+)
+def test_only_loras_that_can_be_drawn_with_are_offered(layer, extra, kind):
+    header = {"__metadata__": {}, layer: {"shape": [4, 2048]}} | ({extra: {"shape": [1]}} if extra else {})
+    assert system.classify(header) == kind
+
+
+def test_a_trigger_word_is_drawn_as_it_is_spelt():
+    (own, made_up) = plan("character", fixed_tags=["1girl", "srsashrn_sr"], own_prompts=["smile"], count=1)
+    assert "srsashrn_sr" in own.content and "srsashrn_sr" in made_up.content
+    assert "srsashrn" not in own.caption + made_up.caption
+
+
+def test_tags_mean_the_same_with_underscores():
+    for tags in (["multiple girls", "red eyes"], ["multiple_girls", "red_eyes", "red eyes"]):
+        (own, made_up) = plan("character", fixed_tags=tags, own_prompts=["smile"], count=1)
+        assert own.caption == "multiple girls, smile"
+        assert made_up.content.replace("_", " ").count("multiple girls") == 1
+        assert made_up.content.replace("_", " ").count("red eyes") == 1
+        assert made_up.caption.startswith("multiple girls, ")
 
 
 def test_captions_write_tags_with_spaces_but_for_scores_and_faces():

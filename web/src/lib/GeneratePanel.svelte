@@ -11,6 +11,7 @@
     runApi,
     type BaseModel,
     type DatasetImage,
+    type LoraFile,
     type ModelFile,
     type Project,
     type TrainerStatus,
@@ -82,6 +83,7 @@
   let models = $state<BaseModel[]>([])
   let textEncoders = $state<ModelFile[]>([])
   let vaes = $state<ModelFile[]>([])
+  let loras = $state<LoraFile[]>([])
   let modelsLoaded = $state(false)
   let trainer = $state<TrainerStatus | null>(null)
 
@@ -90,6 +92,7 @@
     models = found.models
     textEncoders = found.text_encoders
     vaes = found.vaes
+    loras = found.loras
     modelsLoaded = true
   }
 
@@ -238,6 +241,7 @@
       {models}
       {textEncoders}
       {vaes}
+      {loras}
       {modelsLoaded}
       {trainer}
       {problems}

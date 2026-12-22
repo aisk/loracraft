@@ -13,6 +13,7 @@ from ..trainer import data
 from ..trainer import sdxl as trainer_sdxl
 from ..trainer.device import autocast
 from .config import ImageSpec, LocalSource, Sampling
+from .lora import merge
 from .memory import on_device
 
 
@@ -80,6 +81,8 @@ class SdxlDrawer:
         self.sampling, self.device = sampling, device
         self.autocast_dtype = dtype if dtype != torch.float32 else None
         self.models = models = trainer_sdxl.load_models(source.base_model, source.vae, dtype)
+        first, second = models.text_encoders
+        merge(source.loras, {"lora_unet": models.unet, "lora_te1": first, "lora_te2": second})
         self.vae = models.vae
         # For the denoising alone; the pipeline is not told of what is done without it.
         self.pipeline = StableDiffusionXLPipeline(

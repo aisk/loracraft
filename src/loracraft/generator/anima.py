@@ -6,6 +6,7 @@ from .. import prompt_syntax
 from ..trainer import anima as trainer_anima
 from ..trainer.device import autocast
 from .config import ImageSpec, LocalSource, Sampling
+from .lora import merge
 from .memory import on_device
 
 
@@ -14,6 +15,7 @@ class AnimaDrawer:
         self.sampling, self.device = sampling, device
         self.autocast_dtype = dtype if dtype != torch.float32 else None
         self.models = trainer_anima.load_models(source.base_model, source.text_encoder, source.vae, dtype)
+        merge(source.loras, {"lora_unet": self.models.dit})
         self.vae = self.models.vae
 
     @torch.no_grad()

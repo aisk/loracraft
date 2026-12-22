@@ -8,6 +8,7 @@
     type BaseModel,
     type GeneratedImage,
     type GenerationPreview,
+    type LoraFile,
     type ModelFile,
     type Project,
     type TrainerStatus,
@@ -31,6 +32,7 @@
   import type { Generations } from './generations.svelte'
   import { t } from './i18n/index.svelte'
   import ImageViewer from './ImageViewer.svelte'
+  import LoraPicker from './LoraPicker.svelte'
   import ModelPicker from './ModelPicker.svelte'
   import TorchNotice from './TorchNotice.svelte'
 
@@ -41,6 +43,7 @@
     models,
     textEncoders,
     vaes,
+    loras,
     modelsLoaded,
     trainer,
     problems,
@@ -59,6 +62,7 @@
     models: BaseModel[]
     textEncoders: ModelFile[]
     vaes: ModelFile[]
+    loras: LoraFile[]
     modelsLoaded: boolean
     trainer: TrainerStatus | null
     problems: string[]
@@ -182,6 +186,13 @@
       />
       <p class="help">{t().generate.modelHelp}</p>
     </section>
+
+    {#if selectedModel}
+      <section>
+        <h3>{t().generate.loraTitle}</h3>
+        <LoraPicker bind:picked={form.loras} architecture={selectedModel.architecture} {loras} />
+      </section>
+    {/if}
 
     <section>
       <h3>{t().generate.styleTitle}</h3>

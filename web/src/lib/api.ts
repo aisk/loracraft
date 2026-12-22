@@ -229,11 +229,18 @@ export interface BaseModel extends ModelFile {
   zero_terminal_snr: boolean
 }
 
-/** What the model folders hold: base models, and the text encoders and VAEs Anima needs. */
+export interface LoraFile extends ModelFile {
+  architecture: Architecture
+  /** What most of its training images were tagged with, if the file says so: the trigger word is among them. */
+  tags: string[]
+}
+
+/** What the model folders hold: base models, the text encoders and VAEs Anima needs, and LoRAs. */
 export interface ModelFiles {
   models: BaseModel[]
   text_encoders: ModelFile[]
   vaes: ModelFile[]
+  loras: LoraFile[]
   missing_dirs: string[]
 }
 
@@ -359,6 +366,8 @@ export interface GenerationSource {
   text_encoder: string | null
   prediction_type: 'epsilon' | 'v_prediction'
   zero_terminal_snr: boolean
+  /** On top of the model, for the same architecture. */
+  loras: { path: string; weight: number }[]
 }
 
 export interface GenerationSampling {
