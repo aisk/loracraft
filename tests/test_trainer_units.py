@@ -129,3 +129,19 @@ def test_anima_lora_covers_attention_and_mlp_with_comfyui_names():
         if key.startswith("blocks.") and (key.endswith("_proj.weight") or ".mlp.layer" in key)
     }
     assert names == weights and len(names) == 2 * 10
+
+
+def test_anima_guidance_gives_the_same_picture_in_one_pass_or_two():
+    from types import SimpleNamespace
+
+    import torch
+
+    from loracraft.trainer import anima
+
+    dit = _tiny_anima().eval()
+    models = SimpleNamespace(dit=dit)
+    context = torch.randn(2, 512, 1024)
+    together = anima.sample_latents(models, context, 64, 96, 3, 4.0, seed=1)
+    in_turn = anima.sample_latents(models, context, 64, 96, 3, 4.0, seed=1, one_by_one=True)
+    assert together.shape == (1, 16, 12, 8)
+    assert torch.allclose(together, in_turn, atol=1e-4)

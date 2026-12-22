@@ -143,6 +143,44 @@ def denoise(models: AnimaModels, noisy: torch.Tensor, sigmas: torch.Tensor, cont
 
 
 @torch.no_grad()
+def sample_latents(
+    models: AnimaModels,
+    context: torch.Tensor,
+    width: int,
+    height: int,
+    steps: int,
+    cfg_scale: float,
+    seed: int,
+    one_by_one: bool = False,
+) -> torch.Tensor:
+    """Euler on the rectified flow. `context` is the prompt's, after the negative's when there is guidance.
+
+    `one_by_one` predicts for the two in turn instead of together: about as fast, with much less memory.
+    """
+    device = models.dit.device
+    width, height = width - width % 16, height - height % 16
+
+    generator = torch.Generator("cpu").manual_seed(seed)
+    x = torch.randn((1, 16, height // 8, width // 8), generator=generator).to(device)
+    sigmas = torch.linspace(1.0, 0.0, steps + 1, device=device)
+    sigmas = SAMPLE_FLOW_SHIFT * sigmas / (1 + (SAMPLE_FLOW_SHIFT - 1) * sigmas)
+
+    batches = context.split(1 if one_by_one else len(context))
+    for i in range(steps):
+        velocity = torch.cat(
+            [
+                denoise(models, x.expand(len(c), -1, -1, -1).to(models.dit.dtype), sigmas[i].expand(len(c)), c)
+                for c in batches
+            ]
+        ).float()
+        if len(context) == 2:
+            uncond, cond = velocity.chunk(2)
+            velocity = uncond + cfg_scale * (cond - uncond)
+        x = x + (sigmas[i + 1] - sigmas[i]) * velocity
+    return x
+
+
+@torch.no_grad()
 def sample_image(
     models: AnimaModels,
     prompt: str,
@@ -154,27 +192,10 @@ def sample_image(
     seed: int,
     autocast_dtype: torch.dtype | None,
 ):
-    """Generate one image with whatever LoRA is currently hooked into the DiT: Euler on the rectified flow."""
-    device = models.dit.device
-    width, height = width - width % 16, height - height % 16
-    use_cfg = cfg_scale > 1.0
-
-    with autocast(device, autocast_dtype):
-        context = encode_prompts(models, [negative_prompt, prompt] if use_cfg else [prompt])
-
-        generator = torch.Generator("cpu").manual_seed(seed)
-        x = torch.randn((1, 16, height // 8, width // 8), generator=generator).to(device)
-        sigmas = torch.linspace(1.0, 0.0, steps + 1, device=device)
-        sigmas = SAMPLE_FLOW_SHIFT * sigmas / (1 + (SAMPLE_FLOW_SHIFT - 1) * sigmas)
-
-        for i in range(steps):
-            sigma = sigmas[i].expand(context.shape[0])
-            velocity = denoise(models, x.expand(context.shape[0], -1, -1, -1).to(models.dit.dtype), sigma, context)
-            velocity = velocity.float()
-            if use_cfg:
-                uncond, cond = velocity.chunk(2)
-                velocity = uncond + cfg_scale * (cond - uncond)
-            x = x + (sigmas[i + 1] - sigmas[i]) * velocity
+    """Generate one image with whatever LoRA is currently hooked into the DiT."""
+    with autocast(models.dit.device, autocast_dtype):
+        context = encode_prompts(models, [negative_prompt, prompt] if cfg_scale > 1.0 else [prompt])
+        x = sample_latents(models, context, width, height, steps, cfg_scale, seed)
 
     return decode_latents(models, x)
 
