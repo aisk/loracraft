@@ -8,7 +8,6 @@ as `switch_model` here: keep the two in step.
 
 import json
 import math
-import os
 import re
 import sqlite3
 
@@ -16,7 +15,7 @@ from fastapi import APIRouter
 
 from ..tags import split_tags
 from ..trainer.config import RunSettings, SamplePrompt
-from . import db, system
+from . import db, model_files, system
 from .datasets import project_row
 from .system import load_settings
 
@@ -150,25 +149,6 @@ def switch_model(settings: RunSettings, path: str, model: dict | None) -> None:
                 prompt.negative_prompt = SAMPLING[after]["negative"]
 
 
-def same_file(a: str, b: str) -> bool:
-    return bool(a and b) and os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
-
-
-def find_file(files: list[dict], path: str | None) -> dict | None:
-    """The entry for `path` in a list of `system.find_models`. Its `path` is the spelling the UI knows."""
-    return next((f for f in files if same_file(f["path"], path or "")), None)
-
-
-def anima_parts(found: dict, text_encoder: str | None, vae: str | None) -> tuple[str | None, str | None]:
-    """The text encoder and VAE to use: those chosen if they are still there, else the first found."""
-
-    def pick(files: list[dict], chosen: str | None) -> str | None:
-        entry = find_file(files, chosen) or next(iter(files), None)
-        return entry and entry["path"]
-
-    return pick(found["text_encoders"], text_encoder), pick(found["vaes"], vae)
-
-
 @router.get("/projects/{project_id}/runs/draft")
 def draft(project_id: int, base_model: str = "", fresh: bool = False, conn: sqlite3.Connection = db.DB):
     """Settings to start a new run from: the last run's, or (with `fresh`, or for a first run) what
@@ -185,18 +165,18 @@ def draft(project_id: int, base_model: str = "", fresh: bool = False, conn: sqli
         ).fetchone()
     settings = initial_settings(dict(project), captions, last and json.loads(last["config"]))
 
-    found = system.find_models(load_settings(conn).model_dirs)
+    found = model_files.find_models(load_settings(conn).model_dirs)
     models = found["models"]
     if base_model:
-        if not same_file(base_model, settings.base_model):
-            model = find_file(models, base_model)
+        if not model_files.same_file(base_model, settings.base_model):
+            model = model_files.find_file(models, base_model)
             switch_model(settings, model["path"] if model else base_model, model)
-    elif not find_file(models, settings.base_model):
+    elif not model_files.find_file(models, settings.base_model):
         switch_model(settings, models[0]["path"] if models else "", models[0] if models else None)
-    if listed := find_file(models, settings.base_model):
+    if listed := model_files.find_file(models, settings.base_model):
         settings.base_model = listed["path"]
     if settings.architecture == "anima":
-        settings.text_encoder, settings.vae = anima_parts(found, settings.text_encoder, settings.vae)
+        settings.text_encoder, settings.vae = model_files.anima_parts(found, settings.text_encoder, settings.vae)
     if system.trainer_status().get("device") == "mps":
         settings.mixed_precision = "no"  # the trainer only does full precision on Apple Silicon
 
@@ -207,7 +187,7 @@ def draft(project_id: int, base_model: str = "", fresh: bool = False, conn: sqli
         problems.append(f"{missing} of {len(captions)} images have no caption")
     if not settings.base_model:
         problems.append("No base model found: add the folder that holds the models to the settings (model_dirs)")
-    elif not find_file(models, settings.base_model):
+    elif not model_files.find_file(models, settings.base_model):
         problems.append(f"Not a model found in the model folders: {settings.base_model}")
     if settings.architecture == "anima" and not (settings.text_encoder and settings.vae):
         problems.append("Anima needs its text encoder (Qwen3-0.6B) and VAE (Qwen-Image) in the model folders")

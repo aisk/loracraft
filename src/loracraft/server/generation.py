@@ -28,10 +28,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from .. import prompt_syntax
 from ..generator.config import GenerationConfig, ImageSpec, LocalSource, Sampling
 from ..tags import join_tags, split_tags, with_spaces
-from . import db, drafts, scenes, system
+from . import db, drafts, model_files, scenes, system
 from .datasets import ProjectKind, add_image, image_row, project_row, thumb_response
 from .gpu_queue import JobKind, queue, read_events, request_stop, requeue
-from .runs import _check_model_files
 from .system import load_settings
 
 router = APIRouter(prefix="/api")
@@ -210,7 +209,7 @@ def model_defaults(source: LocalSource) -> dict:
 
 
 def _source(model: dict, found: dict, before: LocalSource | None) -> LocalSource | None:
-    """`model` as listed by `system.find_models`, with the files it needs (those of `before` if it has
+    """`model` as listed by `model_files.find_models`, with the files it needs (those of `before` if it has
     them); None if they are not there."""
     if model["architecture"] == "sdxl":
         return LocalSource(
@@ -218,7 +217,7 @@ def _source(model: dict, found: dict, before: LocalSource | None) -> LocalSource
             prediction_type="v_prediction" if model["v_prediction"] else "epsilon",
             zero_terminal_snr=model["zero_terminal_snr"],
         )
-    text_encoder, vae = drafts.anima_parts(found, before and before.text_encoder, before and before.vae)
+    text_encoder, vae = model_files.anima_parts(found, before and before.text_encoder, before and before.vae)
     if not text_encoder or not vae:
         return None
     return LocalSource(
@@ -249,10 +248,10 @@ def draft(project_id: int, base_model: str = "", conn: sqlite3.Connection = db.D
         request.preset = "character" if project["kind"] == "character" else "varied"
 
     problems = []
-    found = system.find_models(load_settings(conn).model_dirs)
+    found = model_files.find_models(load_settings(conn).model_dirs)
     before = request.source
     wanted = base_model or (before.base_model if before else "")
-    model = drafts.find_file(found["models"], wanted)
+    model = model_files.find_file(found["models"], wanted)
     if model is None and not base_model and found["models"]:
         model = found["models"][0]
     if model is None:
@@ -268,10 +267,10 @@ def draft(project_id: int, base_model: str = "", conn: sqlite3.Connection = db.D
             problems.append("Anima needs its text encoder (Qwen3-0.6B) and VAE (Qwen-Image) in the model folders")
         elif before and before.architecture == request.source.architecture:
             for lora in before.loras:
-                if listed := drafts.find_file(found.get("loras", []), lora.path):
+                if listed := model_files.find_file(found.get("loras", []), lora.path):
                     lora.path = listed["path"]
             request.source.loras = before.loras
-        if before and drafts.same_file(before.base_model, model["path"]):
+        if before and model_files.same_file(before.base_model, model["path"]):
             if request.source:  # a VAE, and how the model predicts, may have been set by hand
                 request.source = before.model_copy(
                     update=request.source.model_dump(include={"base_model", "text_encoder"})
@@ -345,13 +344,13 @@ def _batch(conn: sqlite3.Connection, batch_id: int) -> sqlite3.Row:
 
 
 def _check_ready(source: LocalSource) -> None:
-    _check_model_files(source)
+    model_files.check_files(source)
     if len({os.path.normcase(os.path.abspath(lora.path)) for lora in source.loras}) < len(source.loras):
         raise HTTPException(400, "The same LoRA is listed more than once")
     for lora in source.loras:
         if not Path(lora.path).is_file():
             raise HTTPException(400, f"LoRA not found: {lora.path}")
-        if system.inspect_checkpoint(Path(lora.path))["kind"] != f"{source.architecture}_lora":
+        if model_files.inspect_checkpoint(Path(lora.path))["kind"] != f"{source.architecture}_lora":
             raise HTTPException(400, f"Not a LoRA for this kind of model, or of a kind not supported: {lora.path}")
     if not system.trainer_status()["ready"]:
         raise HTTPException(400, f"No PyTorch with GPU support in the Python environment of {sys.executable}")

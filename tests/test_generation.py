@@ -9,7 +9,7 @@ from PIL import Image
 from safetensors.torch import save_file
 
 from loracraft.generator.config import GenerationConfig
-from loracraft.server import db, generation, gpu_queue, runs, system
+from loracraft.server import db, generation, gpu_queue, model_files, runs, system
 from loracraft.server.generation import GenerationIn
 
 
@@ -126,13 +126,13 @@ def test_loras_are_found_with_the_tags_they_were_trained_on(tmp_path):
     (tmp_path / "loras").mkdir()
     lora_file(tmp_path / "loras" / "a.safetensors", tags={"1girl": 3, "seras": 9})
     lora_file(tmp_path / "loras" / "sd15.safetensors", width=768)
-    (found,) = system.find_models([str(tmp_path / "checkpoints")])["loras"]
+    (found,) = model_files.find_models([str(tmp_path / "checkpoints")])["loras"]
     assert (found["name"], found["architecture"], found["tags"]) == ("a", "sdxl", ["seras", "1girl"])
 
 
 def test_a_batch_is_drawn_with_the_loras_that_fit(client, model, tmp_path, monkeypatch):
     listed = {"path": model["base_model"], "architecture": "sdxl", "v_prediction": False, "zero_terminal_snr": False}
-    monkeypatch.setattr(system, "find_models", lambda dirs: {"models": [listed], "text_encoders": [], "vaes": []})
+    monkeypatch.setattr(model_files, "find_models", lambda dirs: {"models": [listed], "text_encoders": [], "vaes": []})
     project_id = new_project(client)
     lora = lora_file(tmp_path / "a.safetensors")
     batch = new_batch(client, project_id, model | {"loras": [lora]})
@@ -161,7 +161,7 @@ def test_a_batch_is_drawn_with_the_loras_that_fit(client, model, tmp_path, monke
 )
 def test_only_loras_that_can_be_drawn_with_are_offered(layer, extra, kind):
     header = {"__metadata__": {}, layer: {"shape": [4, 2048]}} | ({extra: {"shape": [1]}} if extra else {})
-    assert system.classify(header) == kind
+    assert model_files.classify(header) == kind
 
 
 def test_a_trigger_word_is_drawn_as_it_is_spelt():
@@ -516,7 +516,7 @@ def test_the_draft_suits_the_project_and_the_model(client, monkeypatch):
         "text_encoders": [{"path": "D:/qwen"}],
         "vaes": [{"path": "D:/vae"}],
     }
-    monkeypatch.setattr(system, "find_models", lambda dirs: found)
+    monkeypatch.setattr(model_files, "find_models", lambda dirs: found)
     url = f"/api/projects/{new_project(client, 'character')}/generations/draft"
 
     draft = client.get(url).json()
@@ -540,7 +540,9 @@ def test_the_draft_suits_the_project_and_the_model(client, monkeypatch):
 def test_the_draft_carries_on_from_the_last_batch(client, model, monkeypatch):
     other = {"path": "D:/noob", "architecture": "sdxl", "v_prediction": True, "zero_terminal_snr": True}
     same = {"path": model["base_model"], "architecture": "sdxl", "v_prediction": False, "zero_terminal_snr": False}
-    monkeypatch.setattr(system, "find_models", lambda dirs: {"models": [other, same], "text_encoders": [], "vaes": []})
+    monkeypatch.setattr(
+        model_files, "find_models", lambda dirs: {"models": [other, same], "text_encoders": [], "vaes": []}
+    )
     pid = new_project(client)
     new_batch(client, pid, model, negative="mine", sampling={"steps": 20})
     url = f"/api/projects/{pid}/generations/draft"
@@ -563,7 +565,7 @@ def test_the_draft_finds_the_files_of_the_last_batch_again(client, model, monkey
         "text_encoders": [{"path": str(files["te1"])}, {"path": str(files["te2"])}],
         "vaes": [{"path": "D:/new_vae"}],
     }
-    monkeypatch.setattr(system, "find_models", lambda dirs: found)
+    monkeypatch.setattr(model_files, "find_models", lambda dirs: found)
     pid = new_project(client)
     spelt = str(tmp_path / "." / "x" / ".." / "te2") if os.name != "nt" else str(files["te2"]).replace("\\", "/")
     source = {"architecture": "anima", "text_encoder": spelt, "vae": str(files["old_vae"])}

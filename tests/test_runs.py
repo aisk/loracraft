@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from loracraft.server import db, gpu_queue, runs, system
+from loracraft.server import db, gpu_queue, model_files, runs, system
 
 
 @pytest.fixture
@@ -178,7 +178,7 @@ def test_the_api_schema_describes_the_run_settings(client):
 
 def test_damaged_checkpoint_is_not_listed_and_does_not_break_the_list(client, tmp_path):
     (tmp_path / "damaged.safetensors").write_bytes(struct.pack("<Q", 2**62) + b"x" * 100)
-    assert system.inspect_checkpoint(tmp_path / "damaged.safetensors")["kind"] is None
+    assert model_files.inspect_checkpoint(tmp_path / "damaged.safetensors")["kind"] is None
 
 
 def fake_safetensors(path, tensors: dict[str, list[int]]) -> None:

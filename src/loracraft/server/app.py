@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import datasets, db, drafts, generation, runs, system, tagging
+from . import datasets, db, drafts, generation, model_files, runs, system, tagging
 
 # Built by `npm run build` in web/ and shipped inside the package.
 WEB_DIST = Path(__file__).resolve().parents[1] / "web_dist"
@@ -43,6 +43,7 @@ async def local_only(request: Request, call_next):
 app.include_router(datasets.router)
 app.include_router(drafts.router)
 app.include_router(generation.router)
+app.include_router(model_files.router)
 app.include_router(runs.router)
 app.include_router(system.router)
 app.include_router(tagging.router)

@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
 from ..trainer.config import RunSettings, TrainConfig, TrainImage
-from . import db, system
+from . import db, model_files, system
 from .datasets import image_path
 from .gpu_queue import JobKind, queue, read_events, request_stop, requeue
 from .system import load_settings
@@ -129,14 +129,6 @@ def _summary(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     return data
 
 
-def _check_model_files(config: TrainConfig) -> None:
-    """Refuse a run whose model files are not where the configuration says."""
-    files = {"Base model": config.base_model, "Text encoder": config.text_encoder, "VAE": config.vae}
-    for label, path in files.items():
-        if path and not Path(path).is_file():
-            raise HTTPException(400, f"{label} not found: {path}")
-
-
 def _resumable(row: sqlite3.Row) -> bool:
     """Whether the run ended early and its trainer left the state from which to carry on."""
     return row["status"] in ("stopped", "failed") and (run_dir(row) / "state.pt").is_file()
@@ -181,7 +173,7 @@ def create_run(project_id: int, body: RunIn, conn: sqlite3.Connection = db.DB):
         )
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
-    _check_model_files(config)
+    model_files.check_files(config)
 
     cur = conn.execute(
         "INSERT INTO runs (project_id, name, config) VALUES (?, ?, ?)",
@@ -221,7 +213,7 @@ def resume_run(run_id: int, conn: sqlite3.Connection = db.DB):
     if not _resumable(row):
         raise HTTPException(409, "This training has no saved state to continue from")
     config = TrainConfig.model_validate_json(row["config"])
-    _check_model_files(config)
+    model_files.check_files(config)
     missing = sum(not Path(image.path).is_file() for image in config.images)
     if missing:
         raise HTTPException(400, f"{missing} of the images this training uses have been deleted from the dataset")
