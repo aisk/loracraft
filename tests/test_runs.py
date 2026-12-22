@@ -1,11 +1,12 @@
 import json
 import struct
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from loracraft.server import db, runs, system
+from loracraft.server import db, gpu_queue, runs, system
 
 
 @pytest.fixture
@@ -80,15 +81,15 @@ def test_progress_follows_the_event_log_as_it_grows(client, run):
 )
 def test_finalize_judges_a_run_by_its_event_log(client, run, events, exit_code, status):
     write_events(run["id"], *events)
-    runs.queue._finalize(row_of(run["id"]), exit_code)
+    runs.queue._finalize(row_of(run["id"]), exit_code, "runs")
     assert row_of(run["id"])["status"] == status
 
 
 def test_a_run_stopped_while_queued_is_not_started(client, run, monkeypatch):
     picked = row_of(run["id"])  # the queue has read the row...
     client.post(f"/api/runs/{run['id']}/stop")  # ...and the user stops it before the trainer starts
-    monkeypatch.setattr(runs.subprocess, "Popen", lambda *a, **k: pytest.fail("trainer was started"))
-    runs.queue._execute(picked)
+    monkeypatch.setattr(gpu_queue.subprocess, "Popen", lambda *a, **k: pytest.fail("trainer was started"))
+    runs.queue._execute(picked, "runs")
     assert row_of(run["id"])["status"] == "stopped"
 
 
@@ -127,7 +128,7 @@ def test_a_stopped_run_with_saved_state_can_be_resumed(client, run):
     assert [e["type"] for e in events] == ["step", "done", "resume"]
 
     # A trainer that dies without a word has failed, whatever it said before the run was resumed.
-    runs.queue._finalize(row_of(run["id"]), exit_code=None)
+    runs.queue._finalize(row_of(run["id"]), exit_code=None, table="runs")
     assert row_of(run["id"])["status"] == "failed"
 
 
@@ -250,8 +251,39 @@ def test_only_local_pages_may_use_the_api(client):
 
 
 def test_parse_ps_elapsed_time():
-    assert runs._parse_etime("   00:07\n") == 7
-    assert runs._parse_etime("01:02:03") == 3723
-    assert runs._parse_etime("2-01:02:03") == 2 * 86400 + 3723
+    assert gpu_queue._parse_etime("   00:07\n") == 7
+    assert gpu_queue._parse_etime("01:02:03") == 3723
+    assert gpu_queue._parse_etime("2-01:02:03") == 2 * 86400 + 3723
     with pytest.raises(ValueError):
-        runs._parse_etime("")
+        gpu_queue._parse_etime("")
+
+
+def test_an_export_never_replaces_another_lora(client, run, tmp_path):
+    folder = tmp_path / "loras"
+    folder.mkdir()
+    client.patch("/api/settings", json={"export_dir": str(folder)})
+
+    def export(run_id: int, content: bytes) -> str:
+        checkpoints = runs.run_dir(row_of(run_id)) / "checkpoints"
+        checkpoints.mkdir(exist_ok=True)
+        (checkpoints / "lora-000002.safetensors").write_bytes(content)
+        body = {"checkpoint": "lora-000002.safetensors"}
+        return client.post(f"/api/runs/{run_id}/export", json=body).json()["path"]
+
+    first = export(run["id"], b"first")
+    assert export(run["id"], b"first") == first  # the same one again: no second copy
+    second = export(run["id"], b"second")
+    assert second != first
+    assert (Path(first).read_bytes(), Path(second).read_bytes()) == (b"first", b"second")
+
+
+def test_a_run_is_not_named_like_another_after_one_was_deleted(client, run):
+    def start() -> dict:
+        return client.post(f"/api/projects/{run['project_id']}/runs", json={"config": run["config"]}).json()
+
+    config = {key: value for key, value in run["config"].items() if key != "images"}
+    run["config"] = config
+    assert (run["name"], start()["name"]) == ("#1", "#2")
+    with db.session() as conn:
+        conn.execute("DELETE FROM runs WHERE id = ?", (run["id"],))
+    assert start()["name"] == "#3"

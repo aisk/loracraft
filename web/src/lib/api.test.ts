@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { checkpointEpoch, formatDuration, parseSampleName, splitTags } from './api'
+import { checkpointEpoch, formatDuration, parseSampleName, splitTags, uploadParts } from './api'
 import { setLocale } from './i18n/index.svelte'
 
 beforeEach(() => setLocale('en'))
@@ -8,6 +8,15 @@ describe('splitTags', () => {
   it('trims tags and drops empty ones', () => {
     expect(splitTags(' tok, red hair ,, blue eyes,')).toEqual(['tok', 'red hair', 'blue eyes'])
     expect(splitTags('')).toEqual([])
+  })
+})
+
+describe('uploadParts', () => {
+  it('keeps every request small, and a caption with its image', () => {
+    const names = ['a.png', 'b.png', 'c.png', 'a.txt', 'b.txt', 'c.txt']
+    const parts = uploadParts(names.map((name) => new File([], name)), 3)
+    expect(parts.map((part) => part.map((file) => file.name))).toEqual([['a.png', 'a.txt'], ['b.png', 'b.txt'], ['c.png', 'c.txt']])
+    expect(uploadParts([])).toEqual([])
   })
 })
 

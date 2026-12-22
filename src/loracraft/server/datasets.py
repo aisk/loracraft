@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, ImageOps
 from pydantic import BaseModel
@@ -42,7 +42,7 @@ class ProjectPatch(BaseModel):
     notes: str | None = None
 
 
-def _project(conn: sqlite3.Connection, project_id: int) -> sqlite3.Row:
+def project_row(conn: sqlite3.Connection, project_id: int) -> sqlite3.Row:
     row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "Project not found")
@@ -50,7 +50,7 @@ def _project(conn: sqlite3.Connection, project_id: int) -> sqlite3.Row:
 
 
 @router.get("/projects")
-def list_projects(conn: sqlite3.Connection = Depends(db.get_db)):
+def list_projects(conn: sqlite3.Connection = db.DB):
     rows = conn.execute(
         """SELECT p.*,
                   (SELECT COUNT(*) FROM images i WHERE i.project_id = p.id) AS image_count,
@@ -67,31 +67,31 @@ def list_projects(conn: sqlite3.Connection = Depends(db.get_db)):
 
 
 @router.post("/projects")
-def create_project(body: ProjectIn, conn: sqlite3.Connection = Depends(db.get_db)):
+def create_project(body: ProjectIn, conn: sqlite3.Connection = db.DB):
     cur = conn.execute(
         "INSERT INTO projects (name, kind, trigger, notes) VALUES (?, ?, ?, ?)",
         (body.name, body.kind, body.trigger, body.notes),
     )
     db.project_dir(cur.lastrowid)
-    return dict(_project(conn, cur.lastrowid))
+    return dict(project_row(conn, cur.lastrowid))
 
 
 @router.get("/projects/{project_id}")
-def get_project(project_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
-    return dict(_project(conn, project_id))
+def get_project(project_id: int, conn: sqlite3.Connection = db.DB):
+    return dict(project_row(conn, project_id))
 
 
 @router.patch("/projects/{project_id}")
-def update_project(project_id: int, body: ProjectPatch, conn: sqlite3.Connection = Depends(db.get_db)):
-    _project(conn, project_id)
+def update_project(project_id: int, body: ProjectPatch, conn: sqlite3.Connection = db.DB):
+    project_row(conn, project_id)
     for field, value in body.model_dump(exclude_none=True).items():
         conn.execute(f"UPDATE projects SET {field} = ? WHERE id = ?", (value, project_id))
-    return dict(_project(conn, project_id))
+    return dict(project_row(conn, project_id))
 
 
 @router.delete("/projects/{project_id}")
-def delete_project(project_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
-    _project(conn, project_id)
+def delete_project(project_id: int, conn: sqlite3.Connection = db.DB):
+    project_row(conn, project_id)
     _refuse_while_training(conn, project_id)
     generating = conn.execute(
         "SELECT 1 FROM generation_batches WHERE project_id = ? AND status IN ('queued', 'running')", (project_id,)
@@ -116,7 +116,7 @@ def _refuse_while_training(conn: sqlite3.Connection, project_id: int) -> None:
 # --- Images ----------------------------------------------------------------
 
 
-def _image(conn: sqlite3.Connection, image_id: int) -> sqlite3.Row:
+def image_row(conn: sqlite3.Connection, image_id: int) -> sqlite3.Row:
     row = conn.execute("SELECT * FROM images WHERE id = ?", (image_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "Image not found")
@@ -127,7 +127,7 @@ def image_path(row: sqlite3.Row) -> Path:
     return db.project_dir(row["project_id"]) / "images" / row["filename"]
 
 
-def _add_image(conn: sqlite3.Connection, project_id: int, name: str, data: bytes, caption: str) -> dict | None:
+def add_image(conn: sqlite3.Connection, project_id: int, name: str, data: bytes, caption: str) -> dict | None:
     """Store one image in the project. Returns None when the same file is already there."""
     digest = hashlib.sha256(data).hexdigest()
     if conn.execute("SELECT 1 FROM images WHERE project_id = ? AND sha256 = ?", (project_id, digest)).fetchone():
@@ -153,7 +153,7 @@ def _add_image(conn: sqlite3.Connection, project_id: int, name: str, data: bytes
         "INSERT INTO images (project_id, filename, width, height, sha256, caption) VALUES (?, ?, ?, ?, ?, ?)",
         (project_id, target.name, width, height, digest, join_tags(split_tags(caption))),
     )
-    return dict(_image(conn, cur.lastrowid))
+    return dict(image_row(conn, cur.lastrowid))
 
 
 class _ImportResult:
@@ -167,7 +167,7 @@ class _ImportResult:
 
     def add(self, conn: sqlite3.Connection, project_id: int, name: str, data: bytes, caption: str) -> None:
         try:
-            image = _add_image(conn, project_id, name, data, caption)
+            image = add_image(conn, project_id, name, data, caption)
         except HTTPException:
             self.unreadable.append(name)
             return
@@ -182,20 +182,20 @@ class _ImportResult:
 
 
 @router.get("/projects/{project_id}/images")
-def list_images(project_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
-    _project(conn, project_id)
+def list_images(project_id: int, conn: sqlite3.Connection = db.DB):
+    project_row(conn, project_id)
     rows = conn.execute("SELECT * FROM images WHERE project_id = ? ORDER BY id", (project_id,)).fetchall()
     return [dict(r) for r in rows]
 
 
 @router.post("/projects/{project_id}/images")
-def upload_images(project_id: int, files: list[UploadFile], conn: sqlite3.Connection = Depends(db.get_db)):
+def upload_images(project_id: int, files: list[UploadFile], conn: sqlite3.Connection = db.DB):
     """Upload images. A .txt file with the same stem as an image is taken as its caption."""
     # Not async: decoding and storing images is blocking work, which belongs in the thread pool.
-    _project(conn, project_id)
+    project_row(conn, project_id)
     named = [(Path(f.filename).name, f) for f in files if f.filename]
     captions = {
-        Path(name).stem: f.file.read().decode("utf-8", errors="replace")
+        Path(name).stem: f.file.read().decode("utf-8-sig", errors="replace")
         for name, f in named
         if Path(name).suffix.lower() == ".txt"
     }
@@ -213,9 +213,9 @@ class ImportFolder(BaseModel):
 
 
 @router.post("/projects/{project_id}/images/import")
-def import_folder(project_id: int, body: ImportFolder, conn: sqlite3.Connection = Depends(db.get_db)):
+def import_folder(project_id: int, body: ImportFolder, conn: sqlite3.Connection = db.DB):
     """Copy images (and sidecar .txt captions) from a folder on this machine into the project."""
-    _project(conn, project_id)
+    project_row(conn, project_id)
     folder = Path(body.path)
     if not folder.is_dir():
         raise HTTPException(400, f"Not a folder: {body.path}")
@@ -225,7 +225,7 @@ def import_folder(project_id: int, body: ImportFolder, conn: sqlite3.Connection 
         if file.suffix.lower() not in IMAGE_SUFFIXES or not file.is_file():
             continue
         sidecar = file.with_suffix(".txt")
-        caption = sidecar.read_text(encoding="utf-8", errors="replace") if sidecar.exists() else ""
+        caption = sidecar.read_text(encoding="utf-8-sig", errors="replace") if sidecar.exists() else ""
         result.add(conn, project_id, file.name, file.read_bytes(), caption)
     return result.as_dict()
 
@@ -235,10 +235,10 @@ class ImagePatch(BaseModel):
 
 
 @router.patch("/images/{image_id}")
-def update_image(image_id: int, body: ImagePatch, conn: sqlite3.Connection = Depends(db.get_db)):
-    _image(conn, image_id)
+def update_image(image_id: int, body: ImagePatch, conn: sqlite3.Connection = db.DB):
+    image_row(conn, image_id)
     conn.execute("UPDATE images SET caption = ? WHERE id = ?", (join_tags(split_tags(body.caption)), image_id))
-    return dict(_image(conn, image_id))
+    return dict(image_row(conn, image_id))
 
 
 class DeleteImages(BaseModel):
@@ -246,7 +246,7 @@ class DeleteImages(BaseModel):
 
 
 @router.post("/images/delete")
-def delete_images(body: DeleteImages, conn: sqlite3.Connection = Depends(db.get_db)):
+def delete_images(body: DeleteImages, conn: sqlite3.Connection = db.DB):
     marks = ",".join("?" * len(body.image_ids))
     rows = conn.execute(f"SELECT * FROM images WHERE id IN ({marks})", body.image_ids).fetchall()
     for project_id in {row["project_id"] for row in rows}:
@@ -271,17 +271,17 @@ class TagEdit(BaseModel):
 
 
 @router.post("/tags/edit")
-def edit_tags(body: TagEdit, conn: sqlite3.Connection = Depends(db.get_db)):
+def edit_tags(body: TagEdit, conn: sqlite3.Connection = db.DB):
     """Batch tag edit over a set of images: replace first, then remove, then add."""
     updated = []
     for image_id in body.image_ids:
-        row = _image(conn, image_id)
+        row = image_row(conn, image_id)
         tags = [body.replace.get(t, t) for t in split_tags(row["caption"])]
         tags = [t for t in tags if t not in body.remove]
         new = [t.strip() for t in body.add if t.strip() and t.strip() not in tags]
         tags = new + tags if body.add_position == "start" else tags + new
         conn.execute("UPDATE images SET caption = ? WHERE id = ?", (join_tags(tags), image_id))
-        updated.append(dict(_image(conn, image_id)))
+        updated.append(dict(image_row(conn, image_id)))
     return updated
 
 
@@ -309,11 +309,11 @@ def _thumb_path(row: sqlite3.Row) -> Path:
 
 
 @router.get("/images/{image_id}/thumb")
-def get_thumb(image_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
-    row = _image(conn, image_id)
+def get_thumb(image_id: int, conn: sqlite3.Connection = db.DB):
+    row = image_row(conn, image_id)
     return thumb_response(image_path(row), _thumb_path(row))
 
 
 @router.get("/images/{image_id}/file")
-def get_file(image_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
-    return FileResponse(image_path(_image(conn, image_id)))
+def get_file(image_id: int, conn: sqlite3.Connection = db.DB):
+    return FileResponse(image_path(image_row(conn, image_id)))

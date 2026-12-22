@@ -6,6 +6,8 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 
+from fastapi import Depends
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- ids name files and URLs, so never reuse one
@@ -163,3 +165,8 @@ def get_db():
         conn.commit()
     finally:
         conn.close()
+
+
+# For endpoints. "function": the commit comes before the answer is sent, not after, so that the client
+# never reads what was there before its own change, and hears of a commit that failed.
+DB = Depends(get_db, scope="function")

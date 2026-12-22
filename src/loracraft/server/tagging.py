@@ -18,12 +18,12 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from PIL import Image
 from pydantic import BaseModel
 
 from ..imaging import to_rgb
-from ..tags import join_tags, split_tags
+from ..tags import join_tags, split_tags, with_spaces
 from . import db, local_tagger
 from .datasets import image_path
 from .system import load_settings
@@ -36,7 +36,7 @@ PARALLEL_REQUESTS = 3
 
 
 def normalize_tag(tag: str) -> str:
-    return " ".join(tag.strip().lower().replace("_", " ").split())
+    return with_spaces(tag.lower())
 
 
 # --- Tag dictionary --------------------------------------------------------
@@ -356,7 +356,7 @@ def _profile(conn: sqlite3.Connection, project_id: int) -> TaggingProfile:
 
 
 @router.get("/projects/{project_id}/tagging")
-def get_tagging(project_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def get_tagging(project_id: int, conn: sqlite3.Connection = db.DB):
     profile = _profile(conn, project_id)
     settings = load_settings(conn)
     suggestions = conn.execute(
@@ -389,7 +389,7 @@ class RunTagging(BaseModel):
 
 
 @router.post("/projects/{project_id}/tagging/run")
-def run_tagging(project_id: int, body: RunTagging, conn: sqlite3.Connection = Depends(db.get_db)):
+def run_tagging(project_id: int, body: RunTagging, conn: sqlite3.Connection = db.DB):
     _profile(conn, project_id)  # 404 for an unknown project
     settings = load_settings(conn)
     if not _configured(settings):
@@ -425,7 +425,7 @@ class Decide(BaseModel):
 
 
 @router.post("/tagging/accept")
-def accept(body: Decide, conn: sqlite3.Connection = Depends(db.get_db)):
+def accept(body: Decide, conn: sqlite3.Connection = db.DB):
     """Replace each image's caption with its suggestion."""
     updated = []
     for image_id in body.image_ids:
@@ -445,7 +445,7 @@ def accept(body: Decide, conn: sqlite3.Connection = Depends(db.get_db)):
 
 
 @router.post("/tagging/discard")
-def discard(body: Decide, conn: sqlite3.Connection = Depends(db.get_db)):
+def discard(body: Decide, conn: sqlite3.Connection = db.DB):
     for image_id in body.image_ids:
         conn.execute("DELETE FROM tag_suggestions WHERE image_id = ?", (image_id,))
     return {"ok": True}

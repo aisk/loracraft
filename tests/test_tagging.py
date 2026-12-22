@@ -136,3 +136,8 @@ def test_local_tagger_stays_loaded_between_jobs_until_idle(monkeypatch):
         pass
     assert loads == ["a", "b", "b"]
     local_tagger.unload_if_idle()
+
+
+def test_emoticons_keep_their_underscores():
+    tags = ["Blue_Hair", "^_^", ">_<", "<|>_<|>", " o_o "]
+    assert [tagging.normalize_tag(tag) for tag in tags] == ["blue hair", "^_^", ">_<", "<|>_<|>", "o_o"]

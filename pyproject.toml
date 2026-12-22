@@ -22,12 +22,12 @@ dependencies = [
     # met. Otherwise the default PyPI build is installed, which on Windows is CPU-only.
     "torch>=2.4",
     "diffusers>=0.35",
-    "transformers>=5.0",
+    "transformers>=5.0,<6",
     "accelerate>=1.10",
     "safetensors>=0.6",
     "pillow>=11",
     "numpy>=2",
-    "fastapi>=0.118",
+    "fastapi>=0.121",
     # FastAPI's telemetry calls get_logger() with the arguments 1.45 took; 1.46.0 broke every request.
     "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.37",

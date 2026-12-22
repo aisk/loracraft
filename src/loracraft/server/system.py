@@ -12,7 +12,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ValidationError, model_validator
 
 from ..generator.lora_names import parse_key
@@ -51,12 +51,12 @@ def load_settings(conn: sqlite3.Connection) -> Settings:
 
 
 @router.get("/settings")
-def get_settings(conn: sqlite3.Connection = Depends(db.get_db)) -> Settings:
+def get_settings(conn: sqlite3.Connection = db.DB) -> Settings:
     return load_settings(conn)
 
 
 @router.patch("/settings")
-def patch_settings(body: dict[str, Any], conn: sqlite3.Connection = Depends(db.get_db)) -> Settings:
+def patch_settings(body: dict[str, Any], conn: sqlite3.Connection = db.DB) -> Settings:
     """Change the settings named in the body and keep the others, so that saves from elsewhere survive."""
     unknown = body.keys() - Settings.model_fields.keys()
     if unknown:
@@ -235,7 +235,7 @@ def search_roots(model_dirs: list[str]) -> tuple[list[Path], list[str]]:
 
 
 @router.get("/models")
-def list_models(conn: sqlite3.Connection = Depends(db.get_db)):
+def list_models(conn: sqlite3.Connection = db.DB):
     """Base models found in the configured model folders, the text encoders and VAEs Anima needs, and LoRAs."""
     return find_models(load_settings(conn).model_dirs)
 

@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class JobKind:
     table: str
+    name: str  # what the API calls it
     worker: str  # the module that does the job: `python -m <worker> <directory>`
     log_name: str  # where in the directory the worker's stderr goes
     directory: Callable[[sqlite3.Row], Path]
@@ -159,7 +160,7 @@ class RunQueue:
         position = next((i for i, (t, row) in enumerate(queued) if (t, row["id"]) == (table, job_id)), 0)
         return [
             {
-                "kind": "training" if t == "runs" else "generation",
+                "kind": self._kinds[t].name,
                 "id": row["id"],
                 "project_id": row["project_id"],
                 "project_name": conn.execute("SELECT name FROM projects WHERE id = ?", (row["project_id"],)).fetchone()[
@@ -208,7 +209,7 @@ class RunQueue:
             if not self._closing:
                 self._finalize(row, exit_code=None, table=table)
 
-    def _execute(self, row: sqlite3.Row, table: str = "runs") -> None:
+    def _execute(self, row: sqlite3.Row, table: str) -> None:
         kind = self._kinds[table]
         directory = kind.directory(row)
         with db.session() as conn:
@@ -226,8 +227,10 @@ class RunQueue:
                 [sys.executable, "-m", kind.worker, str(directory)],
                 stdout=subprocess.DEVNULL,  # events are read from events.jsonl
                 stderr=log,
-                # Its own process group: Ctrl+C in the server's console must not end the job.
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0,
+                # Apart from the server's console: neither Ctrl+C in it nor closing it may end the job.
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+                if sys.platform == "win32"
+                else 0,
                 start_new_session=sys.platform != "win32",
             )
             # Recorded here, not only by the worker once it is up, so that a server restarted
@@ -236,7 +239,7 @@ class RunQueue:
             code = process.wait()
         self._finalize(row, code, table)
 
-    def _finalize(self, row: sqlite3.Row, exit_code: int | None, table: str = "runs") -> None:
+    def _finalize(self, row: sqlite3.Row, exit_code: int | None, table: str) -> None:
         """Record how a job ended, judged by its own event log."""
         done = None
         for event in reversed(read_events(self._kinds[table].directory(row))[0]):

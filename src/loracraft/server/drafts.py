@@ -12,11 +12,12 @@ import os
 import re
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter
 
 from ..tags import split_tags
 from ..trainer.config import RunSettings, SamplePrompt
 from . import db, system
+from .datasets import project_row
 from .system import load_settings
 
 router = APIRouter(prefix="/api")
@@ -169,15 +170,13 @@ def anima_parts(found: dict, text_encoder: str | None, vae: str | None) -> tuple
 
 
 @router.get("/projects/{project_id}/runs/draft")
-def draft(project_id: int, base_model: str = "", fresh: bool = False, conn: sqlite3.Connection = Depends(db.get_db)):
+def draft(project_id: int, base_model: str = "", fresh: bool = False, conn: sqlite3.Connection = db.DB):
     """Settings to start a new run from: the last run's, or (with `fresh`, or for a first run) what
     suits the project. `base_model` picks the model; otherwise the last one, or the first found.
 
     `problems` lists what would stop the run from starting or make it go badly.
     """
-    project = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
-    if project is None:
-        raise HTTPException(404, "Project not found")
+    project = project_row(conn, project_id)
     captions = [r["caption"] for r in conn.execute("SELECT caption FROM images WHERE project_id = ?", (project_id,))]
     last = None
     if not fresh:

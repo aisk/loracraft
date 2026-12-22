@@ -56,6 +56,22 @@ function json(method: string, body: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
 
+/** Files in groups small enough for one request (the server takes 1000), a caption with its image. */
+export function uploadParts(files: File[], size = 500): File[][] {
+  const byName = new Map<string, File[]>()
+  for (const file of files) {
+    const stem = file.name.replace(/\.[^.]*$/, '')
+    byName.set(stem, [...(byName.get(stem) ?? []), file])
+  }
+  const parts: File[][] = []
+  for (const together of byName.values()) {
+    const last = parts.at(-1)
+    if (last && last.length + together.length <= size) last.push(...together)
+    else parts.push([...together])
+  }
+  return parts
+}
+
 export const api = {
   listProjects: () => request<Project[]>('/projects'),
   createProject: (body: Pick<Project, 'name' | 'kind' | 'trigger'>) => request<Project>('/projects', json('POST', body)),
@@ -63,10 +79,17 @@ export const api = {
   deleteProject: (id: number) => request<{ ok: boolean }>(`/projects/${id}`, { method: 'DELETE' }),
 
   listImages: (projectId: number) => request<DatasetImage[]>(`/projects/${projectId}/images`),
-  uploadImages: (projectId: number, files: File[]) => {
-    const form = new FormData()
-    for (const file of files) form.append('files', file)
-    return request<ImportResult>(`/projects/${projectId}/images`, { method: 'POST', body: form })
+  uploadImages: async (projectId: number, files: File[]) => {
+    const all: ImportResult = { added: [], skipped_duplicates: 0, unreadable: [] }
+    for (const part of uploadParts(files)) {
+      const form = new FormData()
+      for (const file of part) form.append('files', file)
+      const result = await request<ImportResult>(`/projects/${projectId}/images`, { method: 'POST', body: form })
+      all.added.push(...result.added)
+      all.skipped_duplicates += result.skipped_duplicates
+      all.unreadable.push(...result.unreadable)
+    }
+    return all
   },
   importFolder: (projectId: number, path: string) =>
     request<ImportResult>(`/projects/${projectId}/images/import`, json('POST', { path })),

@@ -433,7 +433,7 @@ torch-rocm = [
 requires-dist = [
     { name = "accelerate", specifier = ">=1.10" },
     { name = "diffusers", specifier = ">=0.35" },
-    { name = "fastapi", specifier = ">=0.118" },
+    { name = "fastapi", specifier = ">=0.121" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "huggingface-hub", specifier = ">=2.4.0" },
     { name = "numpy", specifier = ">=2" },
@@ -446,7 +446,7 @@ requires-dist = [
     { name = "pywebview", marker = "extra == 'app'", specifier = ">=5" },
     { name = "safetensors", specifier = ">=0.6" },
     { name = "torch", specifier = ">=2.4", index = "https://stable.repo.amd.com/rocm/whl-next/" },
-    { name = "transformers", specifier = ">=5.0" },
+    { name = "transformers", specifier = ">=5.0,<6" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.37" },
 ]
 provides-extras = ["app"]

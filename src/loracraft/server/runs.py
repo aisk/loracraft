@@ -6,33 +6,25 @@ server restarts and clients can simply poll.
 """
 
 import copy
+import filecmp
 import json
+import re
 import shutil
 import sqlite3
 import statistics
-import subprocess  # noqa: F401 (the tests reach the queue's process calls through this module)
 import sys
 import threading
 from collections import deque
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
 from ..trainer.config import RunSettings, TrainConfig, TrainImage
 from . import db, system
 from .datasets import image_path
-from .gpu_queue import (  # RunQueue and the helpers: also part of this module, which defined them first
-    JobKind,
-    RunQueue,  # noqa: F401
-    _parse_etime,  # noqa: F401
-    queue,
-    read_events,
-    request_stop,
-    requeue,
-)
-from .gpu_queue import worker_alive as trainer_alive  # noqa: F401
+from .gpu_queue import JobKind, queue, read_events, request_stop, requeue
 from .system import load_settings
 
 router = APIRouter(prefix="/api")
@@ -44,7 +36,7 @@ def run_dir(row: sqlite3.Row) -> Path:
     return path
 
 
-queue.register(JobKind("runs", "loracraft.trainer", "trainer.log", run_dir))
+queue.register(JobKind("runs", "training", "loracraft.trainer", "trainer.log", run_dir))
 
 
 def _run(conn: sqlite3.Connection, run_id: int) -> sqlite3.Row:
@@ -164,13 +156,13 @@ class RunIn(BaseModel):
 
 
 @router.get("/projects/{project_id}/runs")
-def list_runs(project_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def list_runs(project_id: int, conn: sqlite3.Connection = db.DB):
     rows = conn.execute("SELECT * FROM runs WHERE project_id = ? ORDER BY id DESC", (project_id,)).fetchall()
     return [_summary(conn, r) for r in rows]
 
 
 @router.post("/projects/{project_id}/runs")
-def create_run(project_id: int, body: RunIn, conn: sqlite3.Connection = Depends(db.get_db)):
+def create_run(project_id: int, body: RunIn, conn: sqlite3.Connection = db.DB):
     """Snapshot the project's images and captions into a new queued run."""
     images = conn.execute("SELECT * FROM images WHERE project_id = ? ORDER BY id", (project_id,)).fetchall()
     if not images:
@@ -178,8 +170,10 @@ def create_run(project_id: int, body: RunIn, conn: sqlite3.Connection = Depends(
     if not system.trainer_status()["ready"]:
         raise HTTPException(400, f"No PyTorch with GPU support in the Python environment of {sys.executable}")
 
-    count = conn.execute("SELECT COUNT(*) FROM runs WHERE project_id = ?", (project_id,)).fetchone()[0]
-    name = body.name.strip() or f"#{count + 1}"
+    names = conn.execute("SELECT name FROM runs WHERE project_id = ?", (project_id,)).fetchall()
+    numbers = [int(n["name"][1:]) for n in names if re.fullmatch(r"#[0-9]{1,9}", n["name"])]
+    # Not their count: after one was deleted, that would give a name that is taken.
+    name = body.name.strip() or f"#{max(numbers, default=0) + 1}"
     try:
         config = TrainConfig(
             **body.config.model_dump(),
@@ -201,12 +195,12 @@ def create_run(project_id: int, body: RunIn, conn: sqlite3.Connection = Depends(
 
 
 @router.get("/runs/{run_id}")
-def get_run(run_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def get_run(run_id: int, conn: sqlite3.Connection = db.DB):
     return _summary(conn, _run(conn, run_id))
 
 
 @router.get("/runs/{run_id}/events")
-def get_events(run_id: int, offset: int = Query(0, ge=0), conn: sqlite3.Connection = Depends(db.get_db)):
+def get_events(run_id: int, offset: int = Query(0, ge=0), conn: sqlite3.Connection = db.DB):
     """Events from byte `offset` of the log. Poll with `offset` set to the `next` of the previous answer."""
     row = _run(conn, run_id)
     events, next_offset = read_events(run_dir(row), offset)
@@ -214,14 +208,14 @@ def get_events(run_id: int, offset: int = Query(0, ge=0), conn: sqlite3.Connecti
 
 
 @router.post("/runs/{run_id}/stop")
-def stop_run(run_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def stop_run(run_id: int, conn: sqlite3.Connection = db.DB):
     row = _run(conn, run_id)
     request_stop(conn, "runs", row, run_dir(row))
     return {"ok": True}
 
 
 @router.post("/runs/{run_id}/resume")
-def resume_run(run_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def resume_run(run_id: int, conn: sqlite3.Connection = db.DB):
     """Queue a run that ended early again. Its trainer carries on from the state the last one saved."""
     row = _run(conn, run_id)
     if not _resumable(row):
@@ -246,7 +240,7 @@ class RunPatch(BaseModel):
 
 
 @router.patch("/runs/{run_id}")
-def update_run(run_id: int, body: RunPatch, conn: sqlite3.Connection = Depends(db.get_db)):
+def update_run(run_id: int, body: RunPatch, conn: sqlite3.Connection = db.DB):
     _run(conn, run_id)
     for field, value in body.model_dump(exclude_none=True).items():
         conn.execute(f"UPDATE runs SET {field} = ? WHERE id = ?", (value, run_id))
@@ -254,7 +248,7 @@ def update_run(run_id: int, body: RunPatch, conn: sqlite3.Connection = Depends(d
 
 
 @router.delete("/runs/{run_id}")
-def delete_run(run_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def delete_run(run_id: int, conn: sqlite3.Connection = db.DB):
     """Remove a finished run together with its checkpoints and preview images."""
     row = _run(conn, run_id)
     if row["status"] in ("queued", "running"):
@@ -270,7 +264,7 @@ def delete_run(run_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
 
 
 @router.get("/runs/{run_id}/samples/{name}")
-def get_sample(run_id: int, name: str, conn: sqlite3.Connection = Depends(db.get_db)):
+def get_sample(run_id: int, name: str, conn: sqlite3.Connection = db.DB):
     file = run_dir(_run(conn, run_id)) / "samples" / Path(name).name
     if not file.is_file():
         raise HTTPException(404, "Sample not found")
@@ -282,7 +276,7 @@ class ExportIn(BaseModel):
 
 
 @router.post("/runs/{run_id}/export")
-def export_checkpoint(run_id: int, body: ExportIn, conn: sqlite3.Connection = Depends(db.get_db)):
+def export_checkpoint(run_id: int, body: ExportIn, conn: sqlite3.Connection = db.DB):
     """Copy a checkpoint into the configured export folder under a readable name."""
     row = _run(conn, run_id)
     source = run_dir(row) / "checkpoints" / Path(body.checkpoint).name
@@ -297,5 +291,11 @@ def export_checkpoint(run_id: int, body: ExportIn, conn: sqlite3.Connection = De
     epoch = source.stem.rsplit("-", 1)[-1].lstrip("0") or "0"
     safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in f"{project['name']}_{row['name']}_e{epoch}")
     target = Path(export_dir) / f"{safe}.safetensors"
-    shutil.copyfile(source, target)
+    number = 2
+    while target.exists() and not filecmp.cmp(source, target, shallow=False):
+        # Another LoRA, from a project or a deleted run of the same name: never replace it.
+        target = Path(export_dir) / f"{safe}_{number}.safetensors"
+        number += 1
+    if not target.exists():
+        shutil.copyfile(source, target)
     return {"path": str(target)}

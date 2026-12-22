@@ -109,3 +109,11 @@ def test_transparent_images_are_flattened_onto_white():
 
     assert to_rgb(Image.new("RGBA", (2, 2), (0, 0, 0, 0))).getpixel((0, 0)) == (255, 255, 255)
     assert to_rgb(Image.new("RGB", (2, 2), "red")).getpixel((0, 0)) == (255, 0, 0)
+
+
+def test_a_caption_file_with_a_byte_order_mark(client, tmp_path):
+    pid = client.post("/api/projects", json={"name": "bom"}).json()["id"]
+    Image.new("RGB", (64, 64), "red").save(tmp_path / "a.png")
+    (tmp_path / "a.txt").write_text("miku, 1girl", encoding="utf-8-sig")
+    result = client.post(f"/api/projects/{pid}/images/import", json={"path": str(tmp_path)}).json()
+    assert result["added"][0]["caption"] == "miku, 1girl"

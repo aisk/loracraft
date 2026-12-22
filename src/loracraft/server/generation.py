@@ -21,15 +21,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import prompt_syntax
 from ..generator.config import GenerationConfig, ImageSpec, LocalSource, Sampling
-from ..tags import join_tags, split_tags
+from ..tags import join_tags, split_tags, with_spaces
 from . import db, drafts, scenes, system
-from .datasets import ProjectKind, _add_image, _image, _project, thumb_response
+from .datasets import ProjectKind, add_image, image_row, project_row, thumb_response
 from .gpu_queue import JobKind, queue, read_events, request_stop, requeue
 from .runs import _check_model_files
 from .system import load_settings
@@ -102,7 +102,7 @@ def _tidy(prompt: str) -> str:
 
 def _spaced(tag: str) -> str:
     """A tag as captions write it: `blue_hair` with a space, but not `score_7` or `^_^`."""
-    return tag if len(tag) <= 3 or tag.lower().startswith("score_") else " ".join(tag.replace("_", " ").split())
+    return tag if tag.lower().startswith("score_") else with_spaces(tag)
 
 
 def _fixed_tags(request: GenerationIn) -> list[str]:
@@ -230,13 +230,13 @@ def _source(model: dict, found: dict, before: LocalSource | None) -> LocalSource
 
 
 @router.get("/projects/{project_id}/generations/draft")
-def draft(project_id: int, base_model: str = "", conn: sqlite3.Connection = Depends(db.get_db)):
+def draft(project_id: int, base_model: str = "", conn: sqlite3.Connection = db.DB):
     """A request to start from: the last one for candidates, or what suits the project. `base_model`
     picks the model; the settings then follow what suits it, but keep a style and negative the user wrote.
 
     `problems` lists what would stop it from being drawn.
     """
-    project = _project(conn, project_id)
+    project = project_row(conn, project_id)
     last = conn.execute(
         "SELECT request FROM generation_batches WHERE project_id = ? AND purpose = 'full' ORDER BY id DESC LIMIT 1",
         (project_id,),
@@ -297,13 +297,13 @@ def preview(
     project_id: int,
     body: GenerationIn,
     limit: int = Query(12, ge=0, le=MAX_IMAGES),
-    conn: sqlite3.Connection = Depends(db.get_db),
+    conn: sqlite3.Connection = db.DB,
 ):
     """What a request would draw, without drawing it: how many images, and the first `limit` of them.
 
     With a `seed` the answer is always the same, and creating the batch with that seed draws exactly this.
     """
-    project = _project(conn, project_id)
+    project = project_row(conn, project_id)
     request = _resolve(body, project["kind"])
     planned = plan(request, project["kind"])
     return {
@@ -334,7 +334,7 @@ def batch_dir(row: sqlite3.Row) -> Path:
     return path
 
 
-queue.register(JobKind("generation_batches", "loracraft.generator", "generator.log", batch_dir))
+queue.register(JobKind("generation_batches", "generation", "loracraft.generator", "generator.log", batch_dir))
 
 
 def _batch(conn: sqlite3.Connection, batch_id: int) -> sqlite3.Row:
@@ -451,15 +451,15 @@ def _create(conn: sqlite3.Connection, project_id: int, request: GenerationIn, pl
 
 
 @router.get("/projects/{project_id}/generations")
-def list_batches(project_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def list_batches(project_id: int, conn: sqlite3.Connection = db.DB):
     rows = conn.execute("SELECT * FROM generation_batches WHERE project_id = ? ORDER BY id DESC", (project_id,))
     return [_summary(conn, row) for row in rows.fetchall()]
 
 
 @router.post("/projects/{project_id}/generations")
-def create_batch(project_id: int, body: GenerationIn, conn: sqlite3.Connection = Depends(db.get_db)):
+def create_batch(project_id: int, body: GenerationIn, conn: sqlite3.Connection = db.DB):
     """Queue a batch of images. It is drawn when the GPU is free."""
-    project = _project(conn, project_id)
+    project = project_row(conn, project_id)
     if body.source is None:
         raise HTTPException(422, "Choose the model to draw with (source)")
     if body.purpose == "full" and len(body.styles) != 1:
@@ -478,13 +478,13 @@ def create_batch(project_id: int, body: GenerationIn, conn: sqlite3.Connection =
 
 
 @router.get("/generations/{batch_id}")
-def get_batch(batch_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def get_batch(batch_id: int, conn: sqlite3.Connection = db.DB):
     row = _batch(conn, batch_id)
     return _summary(conn, row) | {"images": _images(conn, row)}
 
 
 @router.post("/generations/{batch_id}/stop")
-def stop_batch(batch_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def stop_batch(batch_id: int, conn: sqlite3.Connection = db.DB):
     """End a batch after the image being drawn. What is there can be used, and the rest drawn later."""
     row = _batch(conn, batch_id)
     request_stop(conn, "generation_batches", row, batch_dir(row))
@@ -492,7 +492,7 @@ def stop_batch(batch_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
 
 
 @router.post("/generations/{batch_id}/resume")
-def resume_batch(batch_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def resume_batch(batch_id: int, conn: sqlite3.Connection = db.DB):
     """Queue a batch again to draw the images it is still missing."""
     row = _batch(conn, batch_id)
     if not _summary(conn, row)["resumable"]:
@@ -503,7 +503,7 @@ def resume_batch(batch_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
 
 
 @router.delete("/generations/{batch_id}")
-def delete_batch(batch_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def delete_batch(batch_id: int, conn: sqlite3.Connection = db.DB):
     """Remove a batch and its images. Those added to the dataset are copies, and stay there."""
     row = _batch(conn, batch_id)
     if _active(row):
@@ -540,9 +540,9 @@ def _selected(conn: sqlite3.Connection, project_id: int, image_ids: list[int]) -
 
 
 @router.get("/projects/{project_id}/generations/images")
-def list_candidates(project_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def list_candidates(project_id: int, conn: sqlite3.Connection = db.DB):
     """The images of all the project's `full` batches, oldest first: what the user picks from."""
-    _project(conn, project_id)
+    project_row(conn, project_id)
     batches = conn.execute(
         "SELECT * FROM generation_batches WHERE project_id = ? AND purpose = 'full' ORDER BY id", (project_id,)
     ).fetchall()
@@ -550,7 +550,7 @@ def list_candidates(project_id: int, conn: sqlite3.Connection = Depends(db.get_d
 
 
 @router.post("/projects/{project_id}/generations/decide")
-def decide(project_id: int, body: DecideIn, conn: sqlite3.Connection = Depends(db.get_db)):
+def decide(project_id: int, body: DecideIn, conn: sqlite3.Connection = db.DB):
     """Mark images as kept, discarded or undecided (''). Nothing is copied or deleted by it."""
     rows = _selected(conn, project_id, body.image_ids)
     conn.executemany(
@@ -560,12 +560,12 @@ def decide(project_id: int, body: DecideIn, conn: sqlite3.Connection = Depends(d
 
 
 @router.post("/projects/{project_id}/generations/add")
-def add_kept(project_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def add_kept(project_id: int, conn: sqlite3.Connection = db.DB):
     """Copy the kept images that are not in the dataset yet into it, captioned with what was drawn.
 
     `added` are the new dataset images; `already_there` those that had been in it as the same file.
     """
-    trigger = _project(conn, project_id)["trigger"]
+    trigger = project_row(conn, project_id)["trigger"]
     waiting = conn.execute(
         "SELECT g.id FROM generated_images g JOIN generation_batches b ON b.id = g.batch_id "
         "WHERE b.project_id = ? AND g.decision = 'kept' AND g.image_id IS NULL ORDER BY g.id",
@@ -584,13 +584,13 @@ def add_kept(project_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
             continue
         data = file.read_bytes()
         name = f"generated_{row['batch_id']}_{row['idx']:03d}.png"
-        image = _add_image(conn, project_id, name, data, with_trigger(trigger, row["caption"]))
+        image = add_image(conn, project_id, name, data, with_trigger(trigger, row["caption"]))
         if image is None:
             digest = hashlib.sha256(data).hexdigest()
             existing = conn.execute(
                 "SELECT id FROM images WHERE project_id = ? AND sha256 = ?", (project_id, digest)
             ).fetchone()
-            image = dict(_image(conn, existing["id"]))
+            image = dict(image_row(conn, existing["id"]))
             already_there.append(image)
         else:
             added.append(image)
@@ -600,7 +600,7 @@ def add_kept(project_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
 
 
 @router.post("/projects/{project_id}/generations/redraw")
-def redraw(project_id: int, body: ImageIds, conn: sqlite3.Connection = Depends(db.get_db)):
+def redraw(project_id: int, body: ImageIds, conn: sqlite3.Connection = db.DB):
     """Draw these images again with other seeds, in new batches (one for each they come from).
 
     The originals are marked as discarded, except for those already in the dataset.
@@ -645,7 +645,7 @@ def _ready_file(conn: sqlite3.Connection, generated_id: int) -> Path:
 
 
 @router.get("/generated/{generated_id}/thumb")
-def get_thumb(generated_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def get_thumb(generated_id: int, conn: sqlite3.Connection = db.DB):
     file = _ready_file(conn, generated_id)
     thumbs = file.parents[1] / "thumbs"
     thumbs.mkdir(exist_ok=True)
@@ -653,5 +653,5 @@ def get_thumb(generated_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
 
 
 @router.get("/generated/{generated_id}/file")
-def get_file(generated_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+def get_file(generated_id: int, conn: sqlite3.Connection = db.DB):
     return FileResponse(_ready_file(conn, generated_id))
