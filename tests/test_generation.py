@@ -567,7 +567,7 @@ def test_the_draft_finds_the_files_of_the_last_batch_again(client, model, monkey
     }
     monkeypatch.setattr(model_files, "find_models", lambda dirs: found)
     pid = new_project(client)
-    spelt = str(tmp_path / "." / "x" / ".." / "te2") if os.name != "nt" else str(files["te2"]).replace("\\", "/")
+    spelt = f"{tmp_path}/./te2" if os.name != "nt" else str(files["te2"]).replace("\\", "/")
     source = {"architecture": "anima", "text_encoder": spelt, "vae": str(files["old_vae"])}
     new_batch(client, pid, model | source, sampling={"steps": 7})
     files["old_vae"].unlink()
