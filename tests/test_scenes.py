@@ -65,5 +65,12 @@ def test_fixed_tags_settle_their_part_of_every_scene():
     assert compose(fixed=["2girls"], count=1)[0].slots["subject"] == ["2girls"]
 
 
+@pytest.mark.parametrize("direction", ["any", "everyday"])
+def test_a_trial_of_a_style_shows_a_person_near_and_whole_and_a_scenery(direction):
+    # TRIAL_SEED and TRIAL_CONTENTS in web/src/lib/generation.ts
+    near, empty, whole = (scene.tags for scene in scenes.compose("varied", direction, 3, 2, [], True))
+    assert "upper body" in near and "scenery" in empty and "full body" in whole
+
+
 def test_tags_are_plain_text():
     assert any("star (sky)" in scene.tags for scene in compose(direction="nature"))

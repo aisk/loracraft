@@ -161,6 +161,16 @@ def test_a_draft_follows_the_last_run_unless_asked_for_a_fresh_one(client, model
     assert client.get(f"/api/projects/{pid}/runs/draft", params={"fresh": True}).json()["config"]["unet_lr"] == 1e-4
 
 
+def test_a_draft_names_the_files_as_they_are_listed(client, models, tmp_path):
+    pid = project_with_images(client, tmp_path)
+    fake_safetensors(models / "0-first.safetensors", SDXL)
+    config = client.get(f"/api/projects/{pid}/runs/draft").json()["config"]
+    spelt = f"{models}/../models/a-xl.safetensors"
+    assert client.post(f"/api/projects/{pid}/runs", json={"config": config | {"base_model": spelt}}).status_code == 200
+    draft = client.get(f"/api/projects/{pid}/runs/draft").json()
+    assert draft["config"]["base_model"] == str(models / "a-xl.safetensors")
+
+
 def test_a_draft_says_what_is_missing(client, tmp_path):
     pid = client.post("/api/projects", json=PROJECT).json()["id"]
     draft = client.get(f"/api/projects/{pid}/runs/draft").json()

@@ -9,6 +9,8 @@ import {
   type GenerationRequest,
   type GenerationSource,
   type GenerationWarning,
+  type ModelFile,
+  type ModelFiles,
   type Project,
   type QueuedJob,
 } from './api'
@@ -114,6 +116,23 @@ export function followModel(form: GenerationForm, model: string, request: Genera
   form.suggested = { style: request.styles[0], negative: request.negative, sampling: { ...request.sampling } }
 }
 
+/**
+ * Point a form that was left earlier at its files as they are listed now: spelt as in the lists, and
+ * with another text encoder and VAE if its own are gone. Without any, `source` becomes null.
+ */
+export function relocate(form: GenerationForm, found: Pick<ModelFiles, 'models' | 'text_encoders' | 'vaes' | 'loras'>) {
+  const listed = (files: ModelFile[], path: string | null) => files.find((file) => samePath(file.path, path ?? ''))?.path
+  form.model = listed(found.models, form.model) ?? form.model
+  form.loras = form.loras.map((lora) => ({ ...lora, path: listed(found.loras, lora.path) ?? lora.path }))
+  if (!form.source) return
+  const source = { ...form.source, base_model: listed(found.models, form.source.base_model) ?? form.source.base_model }
+  if (source.architecture === 'anima') {
+    source.text_encoder = listed(found.text_encoders, source.text_encoder) ?? found.text_encoders[0]?.path ?? null
+    source.vae = listed(found.vaes, source.vae) ?? found.vaes[0]?.path ?? null
+  }
+  form.source = source.architecture === 'anima' && !(source.text_encoder && source.vae) ? null : source
+}
+
 const sameSampling = (a: GenerationRequest['sampling'], b: GenerationRequest['sampling']) =>
   a.steps === b.steps && a.cfg_scale === b.cfg_scale && a.sampler === b.sampler
 
@@ -162,8 +181,9 @@ export function fullRequest(form: GenerationForm): GenerationRequest {
 }
 
 export const TRIAL_CONTENTS = 3
-// The same contents and seeds in every trial, so that one can be compared with the one before. This
-// seed's made-up ones are an upper body, a scenery with nobody in it, and a full body.
+// The same contents and seeds in every trial, so that one can be compared with the one before. For a
+// style, unless a setting was asked for, this seed makes up an upper body, a scenery with nobody in it
+// and a full body (test_scenes.py checks that).
 const TRIAL_SEED = 2
 
 /** The looks a trial compares: each once, and an empty one only if there is no other. */

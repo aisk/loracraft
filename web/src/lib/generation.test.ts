@@ -13,6 +13,7 @@ import {
   plannedImages,
   promptParts,
   removeStyle,
+  relocate,
   restoreForm,
   samePath,
   tally,
@@ -124,6 +125,24 @@ describe('the form', () => {
     expect(restoreForm({ ...form, loras: undefined }, formFrom(request())).loras).toEqual([])
   })
 
+  it('finds its files again after they were moved', () => {
+    const file = (path: string) => ({ path, name: path, size_gb: 1 })
+    const base = { architecture: 'anima' as const, v_prediction: false, zero_terminal_snr: false }
+    const found = {
+      models: [{ ...file('D:\\other'), ...base }, { ...file('D:\\a'), ...base }],
+      text_encoders: [file('D:\\te1'), file('D:\\te2')],
+      vaes: [file('D:\\vae')],
+      loras: [{ ...file('D:\\l'), architecture: 'anima' as const, tags: [] }],
+    }
+    const saved = { ...source('d:/a')!, architecture: 'anima' as const, text_encoder: 'D:/te2', vae: 'D:/gone' }
+    const form = formFrom(request({ source: { ...saved, loras: [{ path: 'D:/l', weight: 1 }] } }))
+    relocate(form, found)
+    expect([form.model, form.source?.base_model, form.loras[0].path]).toEqual(['D:\\a', 'D:\\a', 'D:\\l'])
+    expect([form.source?.text_encoder, form.source?.vae]).toEqual(['D:\\te2', 'D:\\vae'])
+    relocate(form, { ...found, vaes: [] })
+    expect(form.source).toBeNull()
+  })
+
   it('knows a file by other spellings of its path', () => {
     expect(samePath('E:\\loras\\A.safetensors', 'e:/loras/a.safetensors')).toBe(true)
     expect(samePath('E:\\loras\\A.safetensors', 'e:/loras/b.safetensors')).toBe(false)
@@ -140,6 +159,7 @@ describe('the form', () => {
 
   it('tidies prompts as the server does', () => {
     expect(tidy('<lora:foo:0.8>, cat, BREAK,  dog, ')).toBe('cat, dog')
+    expect(tidy('猫BREAK狗')).toBe('猫,狗')
   })
 
   it('keeps the chosen look when another is removed', () => {

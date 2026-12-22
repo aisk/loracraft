@@ -88,7 +88,7 @@ class Planned:
 
 # What the WebUI takes as instructions rather than words. Nothing here follows them, and as words they
 # would be drawn and captioned.
-_INSTRUCTION = re.compile(r"<(?:lora|lyco|hypernet):[^<>]*>|\bBREAK\b")
+_INSTRUCTION = re.compile(r"<(?:lora|lyco|hypernet):[^<>]*>|\bBREAK\b", re.ASCII)
 
 
 def _tidy(prompt: str) -> str:
@@ -209,21 +209,23 @@ def model_defaults(source: LocalSource) -> dict:
     return {"sampling": sampling, "negative": f"{advice['negative']}, {UNWANTED}", "style": QUALITY[kind]}
 
 
-def _source(model: dict, found: dict) -> LocalSource | None:
-    """`model` as listed by `system.find_models`, with the files it needs; None if they are not there."""
+def _source(model: dict, found: dict, before: LocalSource | None) -> LocalSource | None:
+    """`model` as listed by `system.find_models`, with the files it needs (those of `before` if it has
+    them); None if they are not there."""
     if model["architecture"] == "sdxl":
         return LocalSource(
             base_model=model["path"],
             prediction_type="v_prediction" if model["v_prediction"] else "epsilon",
             zero_terminal_snr=model["zero_terminal_snr"],
         )
-    if not found["text_encoders"] or not found["vaes"]:
+    text_encoder, vae = drafts.anima_parts(found, before and before.text_encoder, before and before.vae)
+    if not text_encoder or not vae:
         return None
     return LocalSource(
         architecture="anima",
         base_model=model["path"],
-        text_encoder=found["text_encoders"][0]["path"],
-        vae=found["vaes"][0]["path"],
+        text_encoder=text_encoder,
+        vae=vae,
     )
 
 
@@ -250,7 +252,7 @@ def draft(project_id: int, base_model: str = "", conn: sqlite3.Connection = Depe
     found = system.find_models(load_settings(conn).model_dirs)
     before = request.source
     wanted = base_model or (before.base_model if before else "")
-    model = drafts._find(found["models"], wanted)
+    model = drafts.find_file(found["models"], wanted)
     if model is None and not base_model and found["models"]:
         model = found["models"][0]
     if model is None:
@@ -260,13 +262,22 @@ def draft(project_id: int, base_model: str = "", conn: sqlite3.Connection = Depe
             if wanted
             else "No model found: add the folder that holds the models to the settings (model_dirs)"
         )
-    elif before is None or not drafts._same_file(before.base_model, model["path"]):
-        request.source = _source(model, found)
+    else:
+        request.source = _source(model, found, before)
         if request.source is None:
             problems.append("Anima needs its text encoder (Qwen3-0.6B) and VAE (Qwen-Image) in the model folders")
-        else:
-            if before and before.architecture == request.source.architecture:
-                request.source.loras = before.loras
+        elif before and before.architecture == request.source.architecture:
+            for lora in before.loras:
+                if listed := drafts.find_file(found.get("loras", []), lora.path):
+                    lora.path = listed["path"]
+            request.source.loras = before.loras
+        if before and drafts.same_file(before.base_model, model["path"]):
+            if request.source:  # a VAE, and how the model predicts, may have been set by hand
+                request.source = before.model_copy(
+                    update=request.source.model_dump(include={"base_model", "text_encoder"})
+                    | ({"vae": request.source.vae} if before.architecture == "anima" else {})
+                )
+        elif request.source:
             old = model_defaults(before) if before else {"sampling": None, "negative": "", "style": ""}
             new = model_defaults(request.source)
             if old["sampling"] != new["sampling"]:

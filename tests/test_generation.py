@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -176,6 +177,10 @@ def test_tags_mean_the_same_with_underscores():
         assert made_up.content.replace("_", " ").count("multiple girls") == 1
         assert made_up.content.replace("_", " ").count("red eyes") == 1
         assert made_up.caption.startswith("multiple girls, ")
+
+
+def test_break_is_an_instruction_beside_any_script():
+    assert generation._tidy("猫BREAK狗") == "猫,狗"  # as in generation.test.ts
 
 
 def test_captions_write_tags_with_spaces_but_for_scores_and_faces():
@@ -546,3 +551,33 @@ def test_the_draft_carries_on_from_the_last_batch(client, model, monkeypatch):
     request = client.get(url, params={"base_model": "D:/noob"}).json()["request"]
     assert request["sampling"]["sampler"] == "euler"
     assert (request["negative"], request["styles"]) == ("mine", ["ink wash"])  # the user's own words stay
+
+
+def test_the_draft_finds_the_files_of_the_last_batch_again(client, model, monkeypatch, tmp_path):
+    files = {name: tmp_path / name for name in ("te1", "te2", "old_vae")}
+    for file in files.values():
+        file.write_bytes(b"")
+    listed = {"path": model["base_model"], "architecture": "anima"}
+    found = {
+        "models": [listed | {"path": "D:/first"}, listed],
+        "text_encoders": [{"path": str(files["te1"])}, {"path": str(files["te2"])}],
+        "vaes": [{"path": "D:/new_vae"}],
+    }
+    monkeypatch.setattr(system, "find_models", lambda dirs: found)
+    pid = new_project(client)
+    spelt = str(tmp_path / "." / "x" / ".." / "te2") if os.name != "nt" else str(files["te2"]).replace("\\", "/")
+    source = {"architecture": "anima", "text_encoder": spelt, "vae": str(files["old_vae"])}
+    new_batch(client, pid, model | source, sampling={"steps": 7})
+    files["old_vae"].unlink()
+    url = f"/api/projects/{pid}/generations/draft"
+    draft = client.get(url).json()
+    assert draft["problems"] == [] and draft["request"]["sampling"]["steps"] == 7
+    source = draft["request"]["source"]
+    assert (source["base_model"], source["text_encoder"], source["vae"]) == (
+        model["base_model"],
+        str(files["te2"]),
+        "D:/new_vae",
+    )
+    found["vaes"] = []
+    draft = client.get(url).json()
+    assert draft["request"]["source"] is None and draft["problems"]

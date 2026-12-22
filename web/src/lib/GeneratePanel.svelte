@@ -27,6 +27,7 @@
     fullRequest,
     plannedImages,
     randomSeed,
+    relocate,
     restoreForm,
     tally,
     tidy,
@@ -94,13 +95,15 @@
     vaes = found.vaes
     loras = found.loras
     modelsLoaded = true
+    return found
   }
 
   async function init() {
     const saved = readStored(storageKey)
-    const [draft, status] = await Promise.all([generationApi.draft(project.id), runApi.trainer(), loadModels()])
+    const [draft, status, found] = await Promise.all([generationApi.draft(project.id), runApi.trainer(), loadModels()])
     trainer = status
     const restored = restoreForm(saved, formFrom(draft.request))
+    relocate(restored, found)
     problems = draft.problems
     form = restored
     // The model may have been moved since, or its missing files may have turned up.
