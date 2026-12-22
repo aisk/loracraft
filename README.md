@@ -93,6 +93,16 @@ User data (database, images, runs) lives in the per-user data directory, printed
 `%LOCALAPPDATA%\loracraft` on Windows, `~/Library/Application Support/loracraft` on macOS,
 `~/.local/share/loracraft` on Linux. Set `LORACRAFT_HOME` to keep it elsewhere.
 
+## Speed and memory
+
+Before a training starts, a few steps are tried to find how much of the model fits the GPU without
+gradient checkpointing, which saves memory but computes most things twice. This takes a minute or so
+and changes only how long the training takes, not what is learned. Closing other programs that use
+the GPU gives it more room.
+
+On cards without a fused attention kernel in PyTorch, such as AMD's RX 6000 series, attention is
+computed in slices, which needs far less memory. Previews are decoded in tiles for the same reason.
+
 ## Generating a dataset with another model
 
 To carry a look from one model over to another, for example from an SDXL checkpoint to Anima, a

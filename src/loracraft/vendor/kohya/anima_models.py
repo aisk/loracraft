@@ -12,6 +12,8 @@ import torch.nn.functional as F
 from torch import nn
 from torch.utils.checkpoint import checkpoint as torch_checkpoint
 
+from ...attention import attention
+
 # The only Anima configuration released so far (28 blocks, 2048 channels).
 ANIMA_CONFIG = {
     "max_img_h": 512,
@@ -65,6 +67,26 @@ def _float32_under_fp16(x: torch.Tensor, use_fp32: bool):
 
 
 # Basic building blocks
+class _RMSNormalize(torch.autograd.Function):
+    """x / rms(x) in float32, returned in the type of x. Keeps x alone for the backward pass, where
+    autograd would keep several float32 copies of it."""
+
+    @staticmethod
+    def forward(ctx, x, eps):
+        ctx.save_for_backward(x)
+        ctx.eps = eps
+        full = x.float()
+        return (full * torch.rsqrt(full.pow(2).mean(-1, keepdim=True) + eps)).type_as(x)
+
+    @staticmethod
+    @torch.autograd.function.once_differentiable
+    def backward(ctx, grad):
+        (x,) = ctx.saved_tensors
+        full, grad = x.float(), grad.float()
+        scale = torch.rsqrt(full.pow(2).mean(-1, keepdim=True) + ctx.eps)
+        return (scale * (grad - full * scale.pow(2) * (full * grad).mean(-1, keepdim=True))).type_as(x), None
+
+
 class RMSNorm(torch.nn.Module):
     """RMS Normalization for DiT blocks."""
 
@@ -73,13 +95,9 @@ class RMSNorm(torch.nn.Module):
         self.eps = eps
         self.weight = nn.Parameter(torch.ones(dim))
 
-    def _norm(self, x: torch.Tensor) -> torch.Tensor:
-        return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps)
-
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         with torch.autocast(device_type=x.device.type, dtype=torch.float32):
-            output = self._norm(x.float()).type_as(x)
-            return output * self.weight
+            return _RMSNormalize.apply(x, self.eps) * self.weight
 
 
 class GPT2FeedForward(nn.Module):
@@ -135,7 +153,7 @@ class Attention(nn.Module):
 
         if q.dtype != v.dtype and torch.is_autocast_enabled():
             q, k = q.to(v.dtype), k.to(v.dtype)  # the norms return float32 under fp16 autocast
-        out = F.scaled_dot_product_attention(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2))
+        out = attention(q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2))
         return self.output_proj(out.transpose(1, 2).flatten(2))
 
 

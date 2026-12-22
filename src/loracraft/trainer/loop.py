@@ -26,7 +26,10 @@ from . import device as devices
 from .config import TrainConfig
 from .events import EventSink
 from .family import load_family
+from .tuning import tune_checkpointing
 
+MIN_STEPS_TO_TUNE = 100  # a shorter run would be over before trying things out had paid off
+OPTIMIZER_STATES = {"adamw": 2, "prodigy": 4}  # tensors kept for each one trained
 DTYPES = {"no": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}
 
 
@@ -173,8 +176,7 @@ def _run(run_dir: Path, config: TrainConfig, events: EventSink, started_at: floa
     network.apply_to()
     network.to(device, dtype=torch.float32)
 
-    if config.gradient_checkpointing:
-        family.enable_gradient_checkpointing()
+    checkpointed = family.enable_gradient_checkpointing() if config.gradient_checkpointing else []
 
     params = network.prepare_optimizer_params(
         config.text_encoder_lr if config.train_text_encoder else None, config.unet_lr
@@ -182,7 +184,8 @@ def _run(run_dir: Path, config: TrainConfig, events: EventSink, started_at: floa
     trainable = [p for group in params for p in group["params"]]
     optimizer = _build_optimizer(config, params)
 
-    batches_per_epoch = len(data.make_batches(items, config, random.Random(0)))
+    some_batches = data.make_batches(items, config, random.Random(0))
+    batches_per_epoch = len(some_batches)
     steps_per_epoch = config.steps_per_epoch(batches_per_epoch)
     total_steps = steps_per_epoch * config.epochs
     lr_scheduler = get_scheduler(
@@ -192,6 +195,24 @@ def _run(run_dir: Path, config: TrainConfig, events: EventSink, started_at: floa
         num_training_steps=total_steps,
     )
     scaler = torch.amp.GradScaler(device.type, enabled=config.mixed_precision == "fp16")
+
+    if total_steps >= MIN_STEPS_TO_TUNE:
+        events.emit("status", phase="tuning")
+        largest = max(some_batches, key=lambda batch: len(batch) * batch[0].bucket[0] * batch[0].bucket[1])
+        captions = [max((item.caption for item in items), key=len)] * len(largest)
+
+        def try_step() -> None:
+            check_stop()
+            try:
+                family.loss(largest, captions, device).mean().backward()
+            finally:
+                optimizer.zero_grad(set_to_none=True)
+
+        # What the optimizer remembers of every weight, which it does only from the first step on
+        reserve = OPTIMIZER_STATES[config.optimizer] * sum(p.numel() * p.element_size() for p in trainable)
+        network.train()
+        if tuned := tune_checkpointing(checkpointed, try_step, device, reserve):
+            events.emit("tuned", **tuned)
 
     # --- Where to start: at the beginning, or where an earlier trainer on this run left off ---
     step = 0
@@ -256,7 +277,8 @@ def _run(run_dir: Path, config: TrainConfig, events: EventSink, started_at: floa
             return
         events.emit("status", phase="sampling", epoch=epoch)
         network.eval()
-        family.vae.to(device)
+        # The memory PyTorch keeps from training for reuse is in pieces of the wrong size for this
+        devices.empty_cache(device)
         family.vae.enable_tiling()
         for index, sp in enumerate(config.sample_prompts):
             path = sample_dir / f"e{epoch:03d}_p{index:02d}.png"
@@ -265,7 +287,6 @@ def _run(run_dir: Path, config: TrainConfig, events: EventSink, started_at: floa
             check_stop(step)
             family.sample(sp).save(path)
             events.emit("sample", epoch=epoch, step=step, prompt_index=index, path=str(path))
-        family.vae.to("cpu")
         devices.empty_cache(device)
         network.train()
 
@@ -316,6 +337,8 @@ def _run(run_dir: Path, config: TrainConfig, events: EventSink, started_at: floa
             optimizer.zero_grad(set_to_none=True)
             if config.scale_weight_norms:
                 network.apply_max_norm_regularization(config.scale_weight_norms, device)
+
+            devices.trim_cache(device)
 
             step += 1
             # Mean over the batches actually accumulated: the last step of an epoch may hold fewer.

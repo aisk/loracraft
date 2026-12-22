@@ -594,6 +594,7 @@ const ja: Messages = {
     queued: '待機中',
     loadingModel: 'ベースモデルを読み込み中',
     caching: (done, total) => `画像を前処理中 ${done} / ${total}`,
+    tuning: '数ステップ試して、この GPU で最速の設定を探しています',
     baseline: '学習前の比較画像を生成中',
     sampling: (epoch) => `${epoch} 周目が終了、プレビューを生成中`,
     training: (epoch, epochs) => `${epoch} / ${epochs} 周目を学習中`,

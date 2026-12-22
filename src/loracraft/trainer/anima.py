@@ -20,7 +20,7 @@ from ..vendor.kohya import anima_models
 from ..vendor.kohya.lora import LoRANetwork
 from .config import SamplePrompt, TrainConfig
 from .data import Item, to_image
-from .device import autocast
+from .device import autocast, on_device
 
 QWEN3_REPO = "Qwen/Qwen3-0.6B"
 T5_TOKENIZER_REPO = "google-t5/t5-base"  # the same vocabulary as T5 v1.1 XXL, with a ready tokenizer.json
@@ -197,7 +197,8 @@ def sample_image(
         context = encode_prompts(models, [negative_prompt, prompt] if cfg_scale > 1.0 else [prompt])
         x = sample_latents(models, context, width, height, steps, cfg_scale, seed)
 
-    return decode_latents(models, x)
+    with on_device(x.device, models.vae):
+        return decode_latents(models, x)
 
 
 class AnimaFamily:
@@ -231,9 +232,10 @@ class AnimaFamily:
             sai_keys=False,
         )
 
-    def enable_gradient_checkpointing(self) -> None:
+    def enable_gradient_checkpointing(self) -> list[torch.nn.Module]:
         self.models.dit.enable_gradient_checkpointing()
         self.models.dit.train()  # checkpointing only applies in training mode; the DiT has no dropout
+        return list(self.models.dit.blocks)
 
     def _sigmas(self, count: int, device: torch.device) -> torch.Tensor:
         config = self.config

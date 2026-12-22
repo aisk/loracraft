@@ -13,16 +13,19 @@ from diffusers import (
 )
 from transformers import CLIPTextModelWithProjection, CLIPTokenizer
 
+from ..attention import AttentionProcessor
 from ..vendor.kohya import train_functions as ktf
 from ..vendor.kohya.lora import LoRANetwork
 from . import data
 from .config import SamplePrompt, TrainConfig
-from .device import autocast
+from .device import autocast, on_device
 
 CHUNK_TOKENS = 75
 # Fixed rather than read from the VAE's config: a standalone VAE file is not recognised as SDXL by
 # diffusers and would report the SD1.5 factor (0.18215).
 VAE_SCALING_FACTOR = 0.13025
+# Of the tiles a picture is decoded in. Diffusers' own size for SDXL, 1024, is most of a picture: 5 GB.
+VAE_TILE = 512
 
 
 @dataclass
@@ -48,6 +51,9 @@ def load_models(checkpoint: str, vae_path: str | None, dtype: torch.dtype) -> Sd
         text_encoders=[pipe.text_encoder, pipe.text_encoder_2],
         tokenizers=[pipe.tokenizer, pipe.tokenizer_2],
     )
+    models.unet.set_attn_processor(AttentionProcessor())
+    models.vae.set_attn_processor(AttentionProcessor())
+    models.vae.tile_sample_min_size, models.vae.tile_latent_min_size = VAE_TILE, VAE_TILE // 8
     for module in (models.unet, models.vae, *models.text_encoders):
         module.requires_grad_(False)
         module.eval()
@@ -138,7 +144,8 @@ def sample_image(
             uncond, cond = pred.chunk(2)
             latents = scheduler.step(uncond + cfg_scale * (cond - uncond), t, latents).prev_sample
 
-    return data.to_image(models.vae.decode(latents.float() / VAE_SCALING_FACTOR).sample[0])
+    with on_device(device, models.vae):
+        return data.to_image(models.vae.decode(latents.float() / VAE_SCALING_FACTOR).sample[0])
 
 
 class SdxlFamily:
@@ -186,7 +193,7 @@ class SdxlFamily:
             conv_alpha=config.conv_alpha,
         )
 
-    def enable_gradient_checkpointing(self) -> None:
+    def enable_gradient_checkpointing(self) -> list[torch.nn.Module]:
         # Diffusers only checkpoints in training mode. The SDXL U-Net has no dropout, so this is safe.
         self.models.unet.enable_gradient_checkpointing()
         self.models.unet.train()
@@ -194,6 +201,9 @@ class SdxlFamily:
             for text_encoder in self.models.text_encoders:
                 text_encoder.gradient_checkpointing_enable()
                 text_encoder.train()
+        return [
+            m for m in self.models.unet.modules() if m is not self.models.unet and hasattr(m, "gradient_checkpointing")
+        ]
 
     def loss(self, batch: list[data.Item], captions: list[str], device: torch.device) -> torch.Tensor:
         config, scheduler = self.config, self.noise_scheduler

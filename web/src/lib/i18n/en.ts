@@ -627,6 +627,7 @@ const en: Messages = {
     queued: 'Queued',
     loadingModel: 'Loading the base model',
     caching: (done, total) => `Preparing images ${done} / ${total}`,
+    tuning: 'Trying a few steps to find what is fastest on this GPU',
     baseline: 'Generating the before-training baseline',
     sampling: (epoch) => `Round ${epoch} done, generating previews`,
     training: (epoch, epochs) => `Training round ${epoch} / ${epochs}`,

@@ -66,6 +66,8 @@
         return m.loadingModel
       case 'caching_latents':
         return m.caching(p.cache_done, run.num_images)
+      case 'tuning':
+        return m.tuning
       case 'sampling':
         return p.step === 0 ? m.baseline : m.sampling(p.epoch)
       case 'training':

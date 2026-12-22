@@ -11,10 +11,9 @@ from diffusers import (
 from .. import prompt_syntax
 from ..trainer import data
 from ..trainer import sdxl as trainer_sdxl
-from ..trainer.device import autocast
+from ..trainer.device import autocast, on_device
 from .config import ImageSpec, LocalSource, Sampling
 from .lora import merge
-from .memory import on_device
 
 
 def _token_weights(tokenizer, prompts: list[str], chunks: int) -> torch.Tensor:

@@ -10,7 +10,7 @@ from .data import Item
 
 
 class Family(Protocol):
-    vae: torch.nn.Module  # on the CPU outside of `encode_latents` and `sample`
+    vae: torch.nn.Module  # on the CPU outside of `encode_latents`; `sample` moves it itself
 
     def encode_latents(self, pixels: torch.Tensor) -> torch.Tensor:
         """What to cache for each image of a [B, 3, H, W] batch in [-1, 1]."""
@@ -22,14 +22,16 @@ class Family(Protocol):
 
     def create_network(self) -> LoRANetwork: ...
 
-    def enable_gradient_checkpointing(self) -> None: ...
+    def enable_gradient_checkpointing(self) -> list[torch.nn.Module]:
+        """Turn it on. Returns the layers with a `gradient_checkpointing` that can be turned off one by one."""
+        ...
 
     def loss(self, batch: list[Item], captions: list[str], device: torch.device) -> torch.Tensor:
         """Per-sample training loss of one batch, with whatever weighting the family applies."""
         ...
 
     def sample(self, prompt: SamplePrompt):
-        """A preview image (PIL) with the LoRA as it currently is. The VAE is on the device."""
+        """A preview image (PIL) with the LoRA as it currently is."""
         ...
 
     def metadata(self) -> dict:

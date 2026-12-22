@@ -4,10 +4,9 @@ import torch
 
 from .. import prompt_syntax
 from ..trainer import anima as trainer_anima
-from ..trainer.device import autocast
+from ..trainer.device import autocast, on_device
 from .config import ImageSpec, LocalSource, Sampling
 from .lora import merge
-from .memory import on_device
 
 
 class AnimaDrawer:

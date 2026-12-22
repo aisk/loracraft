@@ -56,7 +56,7 @@ class FakeFamily:
         return LoRANetwork([], self.block, lora_dim=2, unet_target_modules=["Block"], sai_keys=False)
 
     def enable_gradient_checkpointing(self):
-        pass
+        return []
 
     def loss(self, batch, captions, device):
         self.calls.append(captions)

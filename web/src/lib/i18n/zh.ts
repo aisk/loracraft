@@ -580,6 +580,7 @@ const zh = {
     queued: '排队中',
     loadingModel: '正在加载底模',
     caching: (done: number, total: number) => `正在预处理图片 ${done} / ${total}`,
+    tuning: '正在试跑几步，找这张显卡上最快的设置',
     baseline: '正在生成训练前的对照图',
     sampling: (epoch: number) => `第 ${epoch} 轮结束，正在生成预览图`,
     training: (epoch: number, epochs: number) => `正在训练第 ${epoch} / ${epochs} 轮`,
