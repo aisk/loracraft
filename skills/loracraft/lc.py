@@ -6,6 +6,8 @@
     lc.py schema [NAME]                        a type from the API schema, e.g. RunSettingsIn; none: list them
     lc.py wait-tagging PROJECT_ID              wait for auto-captioning to finish
     lc.py wait-run RUN_ID [--timeout SECONDS]  wait for a training run to end
+    lc.py wait-generation BATCH_ID [--timeout SECONDS]
+                                               wait for a batch of images to be drawn
 
 Answers are printed as JSON. Exit 1 means refused or failed, with the reason on stderr.
 LORACRAFT_URL overrides the address (default http://127.0.0.1:8600).
@@ -156,6 +158,25 @@ def wait_run(args) -> int:
     return 0 if run["status"] == "done" else 1
 
 
+def wait_generation(args) -> int:
+    deadline = time.time() + args.timeout if args.timeout else None
+    said = None
+    while True:
+        batch = request("GET", f"generations/{args.batch_id}")
+        line = f"{batch['status']} {batch['phase'] or ''} {batch['num_drawn']}/{batch['num_images']}"
+        if line != said:
+            said = line
+            print(line, file=sys.stderr, flush=True)
+        active = batch["status"] in ("queued", "running")
+        if not active or (deadline and time.time() > deadline):
+            break
+        time.sleep(15)
+    print(json.dumps(batch, ensure_ascii=False, indent=1))
+    if active:
+        print("Still drawing; wait again to carry on", file=sys.stderr)
+    return 0 if batch["status"] == "done" else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="lc.py", description="Talk to a running LoraCraft.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -178,6 +199,10 @@ def main() -> int:
     p.add_argument("run_id", type=int)
     p.add_argument("--timeout", type=float, default=0)
     p.set_defaults(func=wait_run)
+    p = commands.add_parser("wait-generation")
+    p.add_argument("batch_id", type=int)
+    p.add_argument("--timeout", type=float, default=0)
+    p.set_defaults(func=wait_generation)
     args = parser.parse_args()
     try:
         return args.func(args)

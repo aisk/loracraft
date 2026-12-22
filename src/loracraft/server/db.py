@@ -56,6 +56,35 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS runs_project ON runs(project_id);
 
+-- Images drawn by another model, from which the user picks some for the dataset.
+CREATE TABLE IF NOT EXISTS generation_batches (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- ids name files and URLs, so never reuse one
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    purpose     TEXT NOT NULL,                   -- trial (comparing styles) | full (candidates for the dataset)
+    status      TEXT NOT NULL DEFAULT 'queued',  -- queued | running | done | stopped | failed
+    request     TEXT NOT NULL,                   -- GenerationIn JSON: what the user asked for
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    started_at  TEXT,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS generation_batches_project ON generation_batches(project_id);
+
+CREATE TABLE IF NOT EXISTS generated_images (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- ids name URLs, so never reuse one
+    batch_id    INTEGER NOT NULL REFERENCES generation_batches(id) ON DELETE CASCADE,
+    idx         INTEGER NOT NULL,       -- names the file: images/<idx>.png in the batch's directory
+    style       TEXT NOT NULL,          -- how the picture should look, in prompt syntax; never in the caption
+    content     TEXT NOT NULL,          -- what is in it, in prompt syntax
+    caption     TEXT NOT NULL,          -- the caption it gets in the dataset, but for the trigger word
+    width       INTEGER NOT NULL,
+    height      INTEGER NOT NULL,
+    seed        INTEGER NOT NULL,
+    decision    TEXT NOT NULL DEFAULT '',  -- '' | kept | discarded
+    image_id    INTEGER REFERENCES images(id) ON DELETE SET NULL,  -- once it is in the dataset
+    UNIQUE (batch_id, idx)
+);
+CREATE INDEX IF NOT EXISTS generated_images_image ON generated_images(image_id);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL

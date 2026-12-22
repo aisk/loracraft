@@ -58,6 +58,8 @@ def list_projects(conn: sqlite3.Connection = Depends(db.get_db)):
                   (SELECT COUNT(*) FROM images i WHERE i.project_id = p.id AND i.caption = '') AS uncaptioned_count,
                   (SELECT COUNT(*) FROM runs r WHERE r.project_id = p.id AND r.status IN ('queued', 'running'))
                       AS active_runs,
+                  (SELECT COUNT(*) FROM generation_batches b
+                      WHERE b.project_id = p.id AND b.status IN ('queued', 'running')) AS active_generations,
                   (SELECT id FROM images i WHERE i.project_id = p.id ORDER BY id LIMIT 1) AS cover_image_id
            FROM projects p ORDER BY p.id DESC"""
     ).fetchall()
@@ -91,6 +93,11 @@ def update_project(project_id: int, body: ProjectPatch, conn: sqlite3.Connection
 def delete_project(project_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
     _project(conn, project_id)
     _refuse_while_training(conn, project_id)
+    generating = conn.execute(
+        "SELECT 1 FROM generation_batches WHERE project_id = ? AND status IN ('queued', 'running')", (project_id,)
+    ).fetchone()
+    if generating:
+        raise HTTPException(409, "This project has images being generated; wait for them or stop the generation")
     conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     conn.commit()  # row first: files without a row are harmless, a row without files is not
     shutil.rmtree(db.workspace() / "projects" / str(project_id), ignore_errors=True)
@@ -244,6 +251,9 @@ def delete_images(body: DeleteImages, conn: sqlite3.Connection = Depends(db.get_
     rows = conn.execute(f"SELECT * FROM images WHERE id IN ({marks})", body.image_ids).fetchall()
     for project_id in {row["project_id"] for row in rows}:
         _refuse_while_training(conn, project_id)
+    # Taking a generated image out of the dataset undoes the choice to keep it: it is not added again
+    # with the next ones.
+    conn.execute(f"UPDATE generated_images SET decision = '' WHERE image_id IN ({marks})", body.image_ids)
     conn.execute(f"DELETE FROM images WHERE id IN ({marks})", body.image_ids)
     conn.commit()  # rows first: a leftover file is harmless, a row without its file is not
     for row in rows:
@@ -278,18 +288,12 @@ def edit_tags(body: TagEdit, conn: sqlite3.Connection = Depends(db.get_db)):
 # --- Files -----------------------------------------------------------------
 
 
-def _thumb_path(row: sqlite3.Row) -> Path:
-    return db.project_dir(row["project_id"]) / "thumbs" / f"{row['sha256'][:16]}.webp"
-
-
-@router.get("/images/{image_id}/thumb")
-def get_thumb(image_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
-    row = _image(conn, image_id)
-    thumb = _thumb_path(row)
+def thumb_response(source: Path, thumb: Path) -> FileResponse:
+    """The thumbnail of an image that never changes, made at `thumb` on first use."""
     if not thumb.exists():
         # Written under another name first: a request arriving meanwhile must not be served half a file.
         partial = thumb.with_name(f"{thumb.name}.{uuid.uuid4().hex}.tmp")
-        with Image.open(image_path(row)) as image:
+        with Image.open(source) as image:
             image = to_rgb(image)
             image.thumbnail((THUMB_SIZE, THUMB_SIZE), Image.LANCZOS)
             image.save(partial, "WEBP", quality=82)
@@ -298,6 +302,16 @@ def get_thumb(image_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
         except OSError:  # another request finished the same thumbnail first
             partial.unlink(missing_ok=True)
     return FileResponse(thumb, media_type="image/webp", headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+def _thumb_path(row: sqlite3.Row) -> Path:
+    return db.project_dir(row["project_id"]) / "thumbs" / f"{row['sha256'][:16]}.webp"
+
+
+@router.get("/images/{image_id}/thumb")
+def get_thumb(image_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
+    row = _image(conn, image_id)
+    return thumb_response(image_path(row), _thumb_path(row))
 
 
 @router.get("/images/{image_id}/file")

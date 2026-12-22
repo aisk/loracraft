@@ -7,6 +7,8 @@ For SDXL and Anima.
 
 - **Dataset**: import images with their captions, browse and filter by tag, edit tags one image at a
   time or in bulk, spot missing captions and undersized images.
+- **Generated datasets**: have a model that already draws the look you want make the images, pick
+  the good ones, and train another model on them. Captions come from the prompts.
 - **Auto-captioning**: captions are written according to what the LoRA is for: a character, a style
   or a concept. Either by a tagger model on this machine (a WD tagger: no setup, no GPU, Danbooru
   tags only) or by a vision LLM (any OpenAI-compatible endpoint, local or hosted), which follows
@@ -21,8 +23,9 @@ For SDXL and Anima.
 
 ```
 src/loracraft/
-  server/        FastAPI backend: projects, dataset, auto-captioning, run queue
+  server/        FastAPI backend: projects, dataset, auto-captioning, image generation, GPU queue
   trainer/       SDXL and Anima LoRA trainer, runs as its own process
+  generator/     draws images with a base model, runs as its own process
   vendor/kohya/  code adapted from kohya-ss/sd-scripts (Apache-2.0)
 web/             Svelte frontend
 skills/          an Agent Skill for training from an AI agent
@@ -90,6 +93,28 @@ User data (database, images, runs) lives in the per-user data directory, printed
 `%LOCALAPPDATA%\loracraft` on Windows, `~/Library/Application Support/loracraft` on macOS,
 `~/.local/share/loracraft` on Linux. Set `LORACRAFT_HOME` to keep it elsewhere.
 
+## Generating a dataset with another model
+
+To carry a look from one model over to another, for example from an SDXL checkpoint to Anima, a
+project's images can be drawn by the model that has the look:
+
+1. **The look**: choose the model and write the style as a prompt (artist and medium tags, quality
+   tags). Several styles can be tried on the same few contents and seeds.
+2. **The content**: written by you, one prompt per line, or made up from a preset: *varied* (other
+   people and places in every image, some with nobody in them) or *character* (you give the
+   permanent traits, everything else varies), in an everyday, fantasy, science fiction or nature
+   setting. Presets combine common Danbooru tags, use them equally often and avoid contradictions.
+3. **The choice**: keep the good ones, have others drawn again, and add what you kept to the dataset.
+
+The style never enters the captions, and neither do the fixed traits of a character or concept, so
+that they bind to the trigger word. A style LoRA wants many characters and scenes: with only one, it
+learns that character too.
+
+Prompts take the WebUI's weight syntax: `(x)`, `(x:1.2)`, `[x]`, and `\(` `\)` for real parentheses.
+For Anima the weights are removed, since it does not know them. LoRAs in prompts are not supported.
+Images are drawn when the GPU is free, in turn with trainings, and a batch that was stopped can be
+continued. Check the licence of the model you draw with: some restrict training on its images.
+
 ## Training from an AI agent
 
 An agent that can run commands, such as Claude Code, can do everything the training page does
@@ -150,6 +175,18 @@ in ComfyUI and WebUI.
 Until a run has finished, the directory also holds `state.pt`: the weights, optimizer and position
 as of the last completed epoch, or of the step at which the run was stopped. Remove `stop` and start
 the worker on the directory again to carry on from there.
+
+## Generation worker
+
+A batch of images is a directory containing `config.json` (see `generator/config.py`), with every
+image spelled out: prompt, size and seed.
+
+```sh
+python -m loracraft.generator <batch_dir>
+```
+
+It writes `images/<index>.png` and `events.jsonl` there. Create a file named `stop` to end it after
+the current image. Started again (without `stop`), it draws the images that are missing.
 
 ## Local tagger
 

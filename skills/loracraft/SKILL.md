@@ -1,6 +1,6 @@
 ---
 name: loracraft
-description: Train SDXL or Anima LoRAs with LoraCraft on this machine - build the dataset, caption it, train, judge the preview images and export the best round. Use when asked to train, make or fine-tune a LoRA, or to check, stop or export a LoraCraft training.
+description: Train SDXL or Anima LoRAs with LoraCraft on this machine - build the dataset, caption it, train, judge the preview images and export the best round. Can also draw the dataset with another model, to carry its style over. Use when asked to train, make or fine-tune a LoRA, to generate a training set, or to check, stop or export a LoraCraft training.
 ---
 
 # Training a LoRA with LoraCraft
@@ -10,7 +10,7 @@ LoraCraft is a local LoRA workbench with an HTTP API on `http://127.0.0.1:8600/a
 Talk to it with `lc.py` in this skill's folder, with any Python 3.10+: `python <this skill's folder>/lc.py <command>`.
 - `lc.py api METHOD PATH [-q KEY=VALUE ...] [--body JSON | --body-file FILE]`: one request, PATH after `/api/` (`api GET projects/3/images`); `-q` adds a query parameter, encoded (paths with spaces or `\` included). From PowerShell, write the body to a UTF-8 file and pass `--body-file`: JSON on its command line loses its quotes. In JSON a Windows path is written with `\\` or `/`.
 - `lc.py schema [NAME]`: a request type from the API schema, with every field, its default and its limits (`schema RunSettingsIn` for training settings, `schema TaggingProfile`); without NAME, the list.
-- `lc.py up`, `lc.py wait-tagging PROJECT_ID`, `lc.py wait-run RUN_ID`: below.
+- `lc.py up`, `lc.py wait-tagging PROJECT_ID`, `lc.py wait-run RUN_ID`, `lc.py wait-generation BATCH_ID`: below.
 
 Exit 1 means refused or failed, with the reason on stderr (`422` lists the fields at fault).
 
@@ -29,9 +29,25 @@ Exit 1 means refused or failed, with the reason on stderr (`422` lists the field
 7. **Judge**: the run's `directory` holds `samples/e<round>_p<prompt>.png` (round 0 is before training, to compare against) and `checkpoints/<name>.safetensors`, listed in `samples` and `checkpoints`. Look at the previews: the best round shows the subject faithfully while the prompt still changes pose, clothing and background; late rounds that copy the training images or blur into one look are overtrained. Record your pick: `api PATCH runs/{run id} --body '{"best_checkpoint": "<checkpoint file name>", "notes": "why"}'`.
 8. **Export**: `api POST runs/{run id}/export --body '{"checkpoint": "<file name>"}'` copies it to the export folder under a readable name and answers its `path`. Needs `export_dir` in settings (for example ComfyUI's `models/loras`); ask the user for it when it is empty. Report the path, the round and why it won.
 
+## Drawing the dataset with another model
+
+Instead of (or besides) importing in step 3, when the user wants a look that some model on this machine already draws. Captions come with the images, so step 4 is not needed. The request follows `schema GenerationIn`.
+
+1. `api GET projects/{id}/generations/draft` (`-q base_model=<path>` for a model from `api GET models`) answers a complete `request` and `problems`. Set in it:
+   - `styles`: one string with the look, as a prompt (artist, medium and quality tags; `(tag:1.2)` weights and `\\(` for a literal parenthesis work). It is never captioned, so no content belongs in it.
+   - Content: `count` images made up by `preset` (`varied`, or `character` for one person) in a `direction` (`any`, `everyday`, `fantasy`, `scifi`, `nature`), and/or `own_prompts` (each drawn `images_per_prompt` times).
+   - `fixed_tags`: in every image; a character's permanent traits with `1girl` or `1boy`, or the concept. Written as plain tags, without escapes.
+2. `api POST projects/{id}/generations/preview --body-file request.json` shows prompts and captions without drawing. `warnings`: `subject_in_style`, `single_character` (a style learned from one character), `not_described` (no `fixed_tags` for a character or concept), `subject_not_counted` (neither `1girl` nor `1boy`), `no_trigger`. `<lora:…>` and `BREAK` are ignored.
+3. Unsure about the look: the same request with `"purpose": "trial"`, several `styles` and a small `count` draws the same contents in each. Compare, and choose with the user.
+4. `api POST projects/{id}/generations --body-file request.json`, then `lc.py wait-generation {batch id}`. The images are `<directory>/images/<index>.png`. Ask for about twice as many as the dataset needs.
+5. Look at them. `api POST projects/{id}/generations/decide --body '{"image_ids": [...], "decision": "kept"}'` (or `"discarded"`, `""`), with the `id`s from `api GET projects/{id}/generations/images`; discard broken anatomy, text, and whatever does not match its `caption`. `generations/redraw` with `{"image_ids": [...]}` draws some again with other seeds.
+6. `api POST projects/{id}/generations/add` copies the kept images into the dataset with their captions. Go on with step 5 of training.
+
+`api POST generations/{batch id}/stop` ends a batch after the current image; `resume` draws what is missing.
+
 ## Other operations
 
 - `api GET runs/{id}`: status (`queued`, `running`, `done`, `stopped`, `failed`) and `progress` (`phase`, `step`, `total_steps`, `epoch`, `loss_avg`, `seconds_per_step`, `error`). `api GET runs/{id}/events -q offset=N`: the raw event log from byte N, with `next` for the following call.
 - `api POST runs/{id}/stop`: ends a run after the current step, keeping the rounds saved so far. `api POST runs/{id}/resume`: carries on a stopped or failed run when it is `resumable`.
 - `api GET trainer`: whether this machine can train (`ready`, `problem`, `device`).
-- Deleting (`DELETE runs/{id}`, `DELETE projects/{id}`, `POST images/delete`) removes files for good: ask the user first.
+- Deleting (`DELETE runs/{id}`, `DELETE generations/{id}`, `DELETE projects/{id}`, `POST images/delete`) removes files for good: ask the user first.
