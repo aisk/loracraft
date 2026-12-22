@@ -1,5 +1,11 @@
 import random
 
+import pytest
+import torch
+from safetensors.torch import save_file
+from transformers import Qwen3Config, Qwen3Model
+
+from loracraft.trainer import anima
 from loracraft.trainer.bucketing import assign_bucket, make_bucket_resolutions
 from loracraft.trainer.config import TrainConfig
 from loracraft.trainer.data import process_caption
@@ -145,3 +151,25 @@ def test_anima_guidance_gives_the_same_picture_in_one_pass_or_two():
     in_turn = anima.sample_latents(models, context, 64, 96, 3, 4.0, seed=1, one_by_one=True)
     assert together.shape == (1, 16, 12, 8)
     assert torch.allclose(together, in_turn, atol=1e-4)
+
+
+@pytest.mark.parametrize("prefix", ["", "model."])
+def test_the_text_encoder_is_complete_after_loading(tmp_path, prefix):
+    # load_text_encoder relies on how Transformers builds Qwen3: this fails when that changes.
+    config = Qwen3Config(
+        vocab_size=30,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        head_dim=8,
+    )
+    saved = Qwen3Model(config).eval()
+    save_file(
+        {prefix + name: tensor.clone() for name, tensor in saved.state_dict().items()}, tmp_path / "te.safetensors"
+    )
+    loaded = anima.load_text_encoder(str(tmp_path / "te.safetensors"), config, torch.float32).eval()
+    assert not [name for name, buffer in loaded.named_buffers() if buffer.is_meta]
+    ids = torch.arange(6)[None]
+    assert torch.equal(loaded(ids).last_hidden_state, saved(ids).last_hidden_state)

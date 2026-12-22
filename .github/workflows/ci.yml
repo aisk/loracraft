@@ -13,6 +13,8 @@ on:
   pull_request:
   workflow_call:
   workflow_dispatch:
+  schedule: # new versions of what the package requires, tried before users get them
+    - cron: "17 5 * * 1"
 
 jobs:
   python:
