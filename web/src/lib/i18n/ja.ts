@@ -20,7 +20,7 @@ const ja: Messages = {
     minutes: (n) => `${n} 分`,
     hoursMinutes: (h, m) => `${h} 時間 ${m} 分`,
     kinds: { character: 'キャラクター', style: '画風', concept: '概念' },
-    projectBusy: 'このプロジェクトでは学習が実行中か待機中です。終わるのを待つか、停止してください。',
+    projectBusy: 'このプロジェクトでは学習か画像生成が実行中か待機中です。終わるのを待つか、停止してください。',
     runBusy: 'この学習はまだ実行中か待機中です。先に停止してください。',
   },
 
@@ -67,6 +67,7 @@ const ja: Messages = {
     noProjects: 'プロジェクトはまだありません',
     projectMeta: (kind, count) => `${kind}、${count} 枚`,
     training: '学習中',
+    drawing: '画像を生成中',
     settings: '設定',
     toLight: 'ライトモードに切り替え',
     toDark: 'ダークモードに切り替え',
@@ -79,6 +80,7 @@ const ja: Messages = {
     welcomeBody:
       'プロジェクトごとに LoRA を一つ作ります。画像を入れ、キャプションを付けて学習し、各周のプレビュー画像から一番良いものを選びます。',
     stages: { dataset: 'データセット', train: '学習', results: '結果' },
+    datasetDrawing: (count) => (count ? `画像 ${count} 枚、さらに生成中` : '画像を生成中'),
     datasetEmpty: (range) => `まず画像を ${range}`,
     datasetCount: (count, uncaptioned, few) =>
       `画像 ${count} 枚` + (uncaptioned ? `、キャプションなし ${uncaptioned} 枚` : few ? '、少なめ' : ''),
@@ -197,6 +199,204 @@ const ja: Messages = {
     deleteSelected: '選択した画像を削除',
   },
 
+  queue: {
+    next: 'まもなく始まります',
+    waiting: (kind, project, more) =>
+      `${project ? `プロジェクト「${project}」` : 'このプロジェクト'}の${kind === 'training' ? '学習' : '画像生成'}が終わるのを待っています` +
+      (more ? `（ほかに ${more} 件が先に並んでいます）` : ''),
+  },
+
+  generate: {
+    entry: 'モデルで描く',
+    entryTitle: '別のモデルに画像を描かせ、良いものを選んで学習に使います',
+    entryDrawing: '生成中',
+    entryWaiting: (n) => `画像を選ぶ（${n}）`,
+    emptyLead: 'ちょうどいい画像がないときは',
+    emptyBody: '欲しい絵をすでに描けるモデルに描かせ、良いものを選べばデータセットになります。',
+    emptyAction: 'モデルに描かせる',
+
+    title: '学習用の画像をモデルで描く',
+    steps: { look: 'どんな絵柄にする？', content: '何を描く？', pick: 'どれを残す？' },
+    lookChosen: (style) => style || '画風の指定なし',
+    contentPlanned: (n) => `${n} 枚の予定`,
+    pickNone: '描けたらここで選びます',
+    pickLeft: (n) => `未定 ${n} 枚`,
+    pickKept: (n) => `${n} 枚を追加できます`,
+    pickDone: 'すべて選び終わりました',
+    drawing: (drawn, total) => `生成中 ${drawn} / ${total}`,
+    queued: '待機中',
+
+    modelTitle: 'どのモデルに描かせるか',
+    modelHelp: '欲しい絵柄をすでに描けるモデルを選んでください。あとで学習に使うモデルと違っていて構いません。絵柄を別のモデルに移すための機能です。',
+    vPrediction: 'v-prediction モデルです。合った設定に自動で切り替えました。',
+    animaTurbo: '名前からすると高速（turbo）版です。その使い方どおり 8 ステップ、CFG 1 で描きます。',
+    noModel: '先にモデルを選んでください。',
+
+    styleTitle: '画風',
+    styleHelp: '画風・絵師・画材・品質のタグを書きます。画面の内容は書きません。キャプションには入らないので、画風がトリガーワードに結びつきます。',
+    stylePlaceholder: 'watercolor \\(medium\\), traditional media, masterpiece, best quality',
+    styleWeights: '強めたい語は (watercolor:1.2) のように、タグ自体の括弧は \\( \\) と書きます。',
+    addStyle: '比べる画風を追加',
+    removeStyle: 'この画風を外す',
+    useStyle: 'これを使う',
+    loraInStyle: '画風の <lora:…> は効きません。モデルだけで描きます。',
+    subjectInStyle: '画風に 1girl のような人物のタグが入っています。ここに書くとすべての画像に付くので、次の「何を描く？」に移してください。',
+
+    more: '生成の設定',
+    sampler: 'サンプラー',
+    samplers: { euler_a: 'Euler a', dpmpp_2m_karras: 'DPM++ 2M Karras', euler: 'Euler' },
+    samplerUnsuited: '（このモデルには不向き）',
+    stepCount: 'ステップ数',
+    cfg: 'CFG',
+    negative: '描いてほしくないもの（ネガティブプロンプト）',
+
+    trialPlan: (styles, contents) =>
+      styles > 1 ? `${styles} 種類の画風で同じ ${contents} 場面を描き、見比べられるようにします。` : `まず ${contents} 枚描いて、思った絵柄か確かめます。`,
+    trialStart: (n) => `${n} 枚試す`,
+    trialNew: (n) => `もう一度 ${n} 枚試す`,
+    estimate: (duration) => `前回の速度なら約 ${duration}。ほかにモデルの読み込み時間がかかります。`,
+    noEstimate: 'このモデルで 1 枚にかかる時間は、1 枚目が描けると分かります。数秒から数分まで、環境によって違います。',
+    next: '次へ：何を描くか',
+    skipTrial: '試さずに次へ',
+    trialTitle: '試し描きの結果',
+    trialOf: (date, styles) => `${date}、画風 ${styles} 種類`,
+    trialEmptyTitle: 'まず数分だけ試してみましょう',
+    trialEmptyBody: '試し描きは絵柄を確かめるためのもので、データセットには入りません。どの画風でも次の場面を描きます：',
+    trialPick: 'この絵柄で合っていますか？',
+    trialPickMany: 'どれが一番イメージに近いですか？',
+    chooseLook: 'この絵柄にする',
+    lookInUse: '選択中',
+    emptyStyle: '（画風の指定なし）',
+
+    traitsCharacter: 'キャラクターの見た目',
+    traitsCharacterHelp:
+      '変わらない特徴を書きます：性別、髪の色と髪型、瞳の色、耳や角など。すべての画像に描かれますが、キャプションには入らないので、トリガーワードに結びつきます。着替える服は書かないでください。',
+    traitsCharacterPlaceholder: '1girl, silver hair, long hair, red eyes, cat ears',
+    traitsConcept: '覚えさせる概念',
+    traitsConceptHelp:
+      'それを描かせるタグを書きます。すべての画像に描かれますが、キャプションには入らないので、トリガーワードに結びつきます。人物や場所は毎回変わります。',
+    traitsConceptPlaceholder: 'red china dress, gold trim',
+    who: '誰を描くか',
+    whoOptions: {
+      varied: { name: '毎回違う人物', hint: '人物もポーズも場所も変わり、風景だけの画像も混ざります。画風そのものを覚えられます。' },
+      character: { name: 'いつも同じキャラクター', hint: 'そのキャラクターも画風と一緒に覚えます。それでよいときだけ選んでください。' },
+    },
+    traitsStyle: 'すべての画像に共通の特徴',
+    traitsStyleHelp: 'すべての画像に描かれ、キャプションにも入ります。',
+    warnings: {
+      single_character:
+        'すべての画像が同じ特徴なので、画風の一部として覚えられてしまいます。画風だけを覚えさせるなら「毎回違う人物」にして、共通の特徴を空にしてください。',
+      not_described: {
+        character: 'キャラクターの特徴がまだないので、画像ごとに別の人物になります。',
+        style: 'キャラクターの特徴がまだないので、画像ごとに別の人物になります。',
+        concept: '覚えさせる概念がまだないので、画像には描かれません。',
+      },
+      subject_not_counted: '1girl や 1boy がないので、性別はモデル任せになり、画像ごとに変わるかもしれません。',
+      no_trigger: 'このプロジェクトにはまだトリガーワードがなく、キャプションに書かないものを呼び出す語がありません。',
+    },
+    setTrigger: '設定する',
+
+    direction: 'どんな場面にするか',
+    directions: { any: 'いろいろ', everyday: '日常', fantasy: 'ファンタジー', scifi: 'SF', nature: '自然' },
+    directionHints: {
+      any: '日常・ファンタジー・SF・自然を順番に。一番かたよりにくい設定です。',
+      everyday: '教室、街、部屋と、ふだんの服。',
+      fantasy: '城、遺跡、鎧やマント。',
+      scifi: '宇宙船、研究室、未来都市。',
+      nature: '森、海辺、山、雨や雪、四季。',
+    },
+    count: 'おまかせで描く枚数',
+    countUnit: '枚',
+    countHelp: '人物・ポーズ・場所は LoraCraft が、なるべく重ならないように組み合わせます。',
+    countNone: 'おまかせなし。自分で書いた場面だけを描きます。',
+    countAdvice: (have, noun, range) =>
+      (have ? `データセットには今 ${have} 枚あります。` : '') +
+      `${noun}を覚えさせるには普通 ${range}必要です。うまく描けないものも出るので、多めに描いて選びましょう。`,
+    own: '自分で書く場面（任意）',
+    ownHelp: '1 行に 1 場面。誰が、何をして、どこにいるか。画風は自動で付きます。',
+    ownPlaceholder: '1girl, solo, red umbrella, rain, city street, night\nno humans, lighthouse, sea, sunset',
+    ownEach: '1 場面につき',
+    tooMany: (max) => `一度に描けるのは ${max} 枚までです。何回かに分けてください。`,
+    nothing: '描くものがまだありません。枚数を入れるか、場面を書いてください。',
+    start: (n) => `${n} 枚描く`,
+    busyTraining: (project) => `プロジェクト「${project}」が学習中か待機中です。今始めても、GPU が空いてから描きます。`,
+    busyDrawing: (project) => `プロジェクト「${project}」が画像を生成中です。今始めても、GPU が空いてから描きます。`,
+
+    examplesTitle: 'こんな場面を描きます',
+    examplesCount: (shown, total) => (total > shown ? `全 ${total} 枚のうち最初の ${shown} 枚` : `全 ${total} 枚`),
+    shuffle: '別の組み合わせ',
+    shuffleTitle: '組み合わせ直します。ここに出ているとおりに描かれます',
+    firstLead: '1 枚目の例',
+    promptLine: '描くときの指示',
+    captionLine: '学習時のキャプション',
+    captionNote: 'オレンジの部分は描くときだけ使い、キャプションには入れません。トリガーワードがこれを覚えます。',
+
+    stage: {
+      queued: '待機中',
+      starting: '起動中',
+      loading: 'モデルを読み込み中',
+      drawing: '生成中',
+      stopping: 'いまの 1 枚が描けたら止まります',
+    },
+    loadingNote: 'ディスクの速さによって数秒から数分かかります。そのあとは 1 枚ずつ描けていきます。',
+    drawn: (drawn, total) => `${drawn} / ${total} 枚`,
+    remaining: (duration) => `、残り約 ${duration}`,
+    firstImage: '、残り時間は 1 枚目が描けると分かります',
+    carryOn: 'ここを閉じてほかの作業をしていても、生成は続きます。',
+    stop: 'もう十分、止める',
+    stopTrial: '止める',
+
+    pickEmptyTitle: '選べる画像はまだありません',
+    pickEmptyBody: '絵柄と内容を決めて描き始めると、ここに 1 枚ずつ現れます。全部描けるのを待たずに、描けたものから選べます。',
+    pickEmptyAction: '何を描くか決める',
+    filters: { all: 'すべて', undecided: '未定', kept: '残す', discarded: '使わない' },
+    noFilterMatch: '該当する画像はありません。',
+    keep: '残す',
+    discard: '使わない',
+    redraw: '描き直す',
+    undo: '取り消す',
+    view: '大きく見る',
+    mark: { kept: '残す', discarded: '使わない', redraw: '描き直し', added: 'データセットに追加済み' },
+    keys: { move: '移動', view: '大きく見る', close: '閉じる', undo: '取り消す' },
+    sendRedraw: (n) => `${n} 枚を描き直す`,
+    sendRedrawTitle:
+      '同じ内容を別のシードで描き直します。元の画像は「使わない」になります。何枚かまとめると、モデルの読み込みが 1 回で済みます',
+    add: (n) => `${n} 枚をデータセットに追加`,
+    addNone: '先に残す画像を選ぶ',
+    added: (added, already) =>
+      (added ? `${added} 枚をデータセットに追加しました。キャプションはプロンプトから作りました。` : 'これらの画像はすでにデータセットにあります。') +
+      (added && already ? `ほかの ${already} 枚はすでに入っていました。` : ''),
+    addedAdvice:
+      'モデルがプロンプトどおりに全部描くとは限らないので、何枚かキャプションを確かめてください。自動キャプションで書き直すこともできますが、提案を採用すると今のキャプションは置き換わります。',
+    gotoDataset: 'データセットを見る',
+    noTriggerAdd: 'トリガーワードがまだないので、キャプションには入りません。',
+
+    batchDrawing: (date) => `${date} から`,
+    batchCount: (n) => `${n} 枚`,
+    stoppedAt: (drawn, total) => `${total} 枚中 ${drawn} 枚で停止`,
+    failedAt: (drawn, total) => `${total} 枚中 ${drawn} 枚でエラー`,
+    someMissing: (n) => `${n} 枚は描けませんでした`,
+    crashed: (directory) => `生成プロセスが予期せず終了しました。${directory} の generator.log を確認してください。`,
+    resume: (n) => `残りの ${n} 枚を描く`,
+    retry: (n) => `この ${n} 枚をもう一度`,
+    removeBatch: 'この回を削除',
+    confirmRemove: (n, waiting) =>
+      `この回の画像 ${n} 枚を削除しますか？データセットに追加済みのものには影響しません。` +
+      (waiting ? `「残す」にしたまま追加していない ${waiting} 枚も削除されます。` : ''),
+    batchBusy: 'この回はまだ生成中か待機中です。先に止めてください。',
+    redrawBusy: 'まだ一度も描けていない画像が含まれています。あとでもう一度お試しください。',
+
+    viewer: {
+      position: (index, total) => `${index} / ${total}`,
+      previous: '前へ',
+      next: '次へ',
+      actual: '原寸で見る',
+      fit: '画面に合わせる',
+      style: '画風',
+      content: '内容',
+    },
+  },
+
   tagging: {
     title: '自動キャプション',
     subtitle: '画像認識モデルが画像を見てキャプションを書きます。結果はまず提案として並び、承認したものだけが保存されます。',
@@ -288,9 +488,9 @@ const ja: Messages = {
     noModelInFolder: 'このフォルダに SDXL または Anima のベースモデル（.safetensors）が見つかりません。',
     noImages: 'データセットに画像がありません。先に覚えさせたい画像を取り込んでください。',
     gotoDataset: 'データセットへ',
-    torchMissing: 'PyTorch がインストールされていません。学習に必要ですが、グラフィックボードによって版が違うため LoraCraft には同梱していません。',
+    torchMissing: 'PyTorch がインストールされていません。学習と画像生成に必要ですが、グラフィックボードによって版が違うため LoraCraft には同梱していません。',
     torchNoGpu: (version) =>
-      `インストール済みの PyTorch ${version} はグラフィックボードを使えません（多分標準の CPU 版です）。学習には GPU 対応版が必要です。`,
+      `インストール済みの PyTorch ${version} はグラフィックボードを使えません（多分標準の CPU 版です）。学習と画像生成には GPU 対応版が必要です。`,
     torchBroken: 'インストール済みの PyTorch を読み込めません。再インストールが必要です。',
     torchHelp:
       '%s でお使いのグラフィックボードに合うインストール元を探し、LoraCraft を動かしているこの Python 環境に入れてから、LoraCraft を再起動してください：',
@@ -383,7 +583,7 @@ const ja: Messages = {
 
   monitor: {
     stopping: '停止中です。いまのステップが終わりしだい止まります',
-    queued: '待機中です。前の学習が終わるのを待っています',
+    queued: '待機中',
     loadingModel: 'ベースモデルを読み込み中',
     caching: (done, total) => `画像を前処理中 ${done} / ${total}`,
     baseline: '学習前の比較画像を生成中',

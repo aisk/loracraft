@@ -23,7 +23,7 @@ const en: Messages = {
     minutes: (n) => `${n} min`,
     hoursMinutes: (h, m) => `${h} h ${m} min`,
     kinds: { character: 'Character', style: 'Style', concept: 'Concept' },
-    projectBusy: 'This project has a training running or queued. Wait for it to finish, or stop it first.',
+    projectBusy: 'This project has a training or a drawing job running or queued. Wait for it to finish, or stop it first.',
     runBusy: 'This training is still running or queued. Stop it first.',
   },
 
@@ -70,6 +70,7 @@ const en: Messages = {
     noProjects: 'No projects yet',
     projectMeta: (kind, count) => `${kind}, ${images(count)}`,
     training: 'Training',
+    drawing: 'Drawing images',
     settings: 'Settings',
     toLight: 'Switch to light mode',
     toDark: 'Switch to dark mode',
@@ -82,6 +83,7 @@ const en: Messages = {
     welcomeBody:
       'Each project makes one LoRA: add images, caption them, train, then pick the best round from the previews of each.',
     stages: { dataset: 'Dataset', train: 'Train', results: 'Results' },
+    datasetDrawing: (count) => (count ? `${images(count)}, drawing more` : 'Drawing images'),
     datasetEmpty: (range) => `Start with ${range}`,
     datasetCount: (count, uncaptioned, few) =>
       images(count) + (uncaptioned ? `, ${uncaptioned} uncaptioned` : few ? ', a bit few' : ''),
@@ -204,6 +206,217 @@ const en: Messages = {
     deleteSelected: 'Delete the selected',
   },
 
+  queue: {
+    next: 'It is next in line',
+    waiting: (kind, project, more) =>
+      `Waiting for ${project ? `the project "${project}"` : 'this project'} to finish ${kind === 'training' ? 'training' : 'drawing'}` +
+      (more ? `, with ${plural(more, 'more job', 'more jobs')} in front` : ''),
+  },
+
+  generate: {
+    entry: 'Draw images',
+    entryTitle: 'Have another model draw images, and pick the good ones to train on',
+    entryDrawing: 'Drawing',
+    entryWaiting: (n) => `Pick (${n})`,
+    emptyLead: 'No suitable images at hand?',
+    emptyBody: 'Let a model that already draws the way you want make some. The good ones become your dataset.',
+    emptyAction: 'Draw some with a model',
+
+    title: 'Draw training images with a model',
+    steps: { look: 'How should they look?', content: 'What should be in them?', pick: 'Which ones are good?' },
+    lookChosen: (style) => style || 'No style written',
+    contentPlanned: (n) => `${images(n)} planned`,
+    pickNone: 'Pick here once they are drawn',
+    pickLeft: (n) => `${n} undecided`,
+    pickKept: (n) => `${n} ready for the dataset`,
+    pickDone: 'All decided',
+    drawing: (drawn, total) => `Drawing ${drawn} / ${total}`,
+    queued: 'Queued',
+
+    modelTitle: 'Which model draws',
+    modelHelp:
+      'Pick one that already draws the look you want. It need not be the model you will train on; carrying a look from one to the other is the point.',
+    vPrediction: 'This is a v-prediction model; the settings that suit it are used automatically.',
+    animaTurbo: 'By its name, this is the turbo (distilled) version: it draws with 8 steps and CFG 1, as it is meant to be run.',
+    noModel: 'Choose a model first.',
+
+    styleTitle: 'The style',
+    styleHelp:
+      'Tags for style, artist, medium and quality, but not for what is in the picture. They stay out of the captions, so the look binds to the trigger word.',
+    stylePlaceholder: 'watercolor \\(medium\\), traditional media, masterpiece, best quality',
+    styleWeights: 'Write (watercolor:1.2) to stress a word, and \\( \\) for parentheses that belong to a tag.',
+    addStyle: 'Add another to compare',
+    removeStyle: 'Remove this one',
+    useStyle: 'Use this one',
+    loraInStyle: 'The <lora:…> in the style has no effect: pictures are drawn with the model alone.',
+    subjectInStyle:
+      'The style contains tags such as 1girl that say who is in the picture. Here they would apply to every image; move them to the next step.',
+
+    more: 'Drawing settings',
+    sampler: 'Sampler',
+    samplers: { euler_a: 'Euler a', dpmpp_2m_karras: 'DPM++ 2M Karras', euler: 'Euler' },
+    samplerUnsuited: ' (not for this model)',
+    stepCount: 'Steps',
+    cfg: 'CFG',
+    negative: 'What you do not want to see (negative prompt)',
+
+    trialPlan: (styles, contents) =>
+      styles > 1
+        ? `${styles} styles, each drawing the same ${contents} scenes, so you can compare.`
+        : `Draws ${images(contents)} first, to see whether the look is right.`,
+    trialStart: (n) => `Try ${images(n)}`,
+    trialNew: (n) => `Try ${images(n)} again`,
+    estimate: (duration) => `About ${duration} at the last speed, plus loading the model.`,
+    noEstimate: 'How long this model takes is known once the first image is done: anything from seconds to minutes each.',
+    next: 'Next: what to draw',
+    skipTrial: 'Skip the trial',
+    trialTitle: 'Trial results',
+    trialOf: (date, styles) => `${date}, ${plural(styles, 'style', 'styles')}`,
+    trialEmptyTitle: 'Spend a few minutes on a trial first',
+    trialEmptyBody: 'Trial images are only for judging the look and never enter the dataset. Each style draws these scenes:',
+    trialPick: 'Is this the look?',
+    trialPickMany: 'Which one is closest to what you want?',
+    chooseLook: 'Use this look',
+    lookInUse: 'Chosen',
+    emptyStyle: '(no style written)',
+
+    traitsCharacter: 'What the character looks like',
+    traitsCharacterHelp:
+      'The traits that never change: gender, hair colour and style, eye colour, ears or horns. They are drawn in every image but left out of the captions, so they bind to the trigger word. Leave out clothes that change.',
+    traitsCharacterPlaceholder: '1girl, silver hair, long hair, red eyes, cat ears',
+    traitsConcept: 'What the concept is',
+    traitsConceptHelp:
+      'Tags that make the model draw it. They are in every image but left out of the captions, so they bind to the trigger word. People and places keep changing around it.',
+    traitsConceptPlaceholder: 'red china dress, gold trim',
+    who: 'Who is in the pictures',
+    whoOptions: {
+      varied: {
+        name: 'Someone else each time',
+        hint: 'People, poses and places all change, and some images are scenery only. That way the style itself is learned.',
+      },
+      character: {
+        name: 'Always the same character',
+        hint: 'That character is learned together with the style. Choose this only if you want that.',
+      },
+    },
+    traitsStyle: 'Traits in every image',
+    traitsStyleHelp: 'Drawn in every image, and written in its caption too.',
+    warnings: {
+      single_character:
+        'Every image has the same traits, so training will take them for part of the style. For the style alone, have someone else each time and clear the fixed traits.',
+      not_described: {
+        character: 'The character is not described yet, so every image would show a different person.',
+        style: 'The character is not described yet, so every image would show a different person.',
+        concept: 'The concept is not described yet, so it will not be in the images.',
+      },
+      subject_not_counted: 'Neither 1girl nor 1boy is given: the model decides, perhaps differently each time.',
+      no_trigger: 'This project has no trigger word yet, so no word would call up what the captions leave out.',
+    },
+    setTrigger: 'Set one',
+
+    direction: 'What kind of scenes',
+    directions: { any: 'A bit of all', everyday: 'Everyday', fantasy: 'Fantasy', scifi: 'Sci-fi', nature: 'Nature' },
+    directionHints: {
+      any: 'Everyday, fantasy, science fiction and nature in turn. The least likely to lean one way.',
+      everyday: 'Classrooms, streets, rooms and ordinary clothes.',
+      fantasy: 'Castles, ruins, armour and cloaks.',
+      scifi: 'Spacecraft, laboratories, future cities.',
+      nature: 'Forests, beaches, mountains, rain, snow and the seasons.',
+    },
+    count: 'How many scenes to make up',
+    countUnit: 'images',
+    countHelp: 'LoraCraft combines people, poses and places, repeating as little as possible.',
+    countNone: 'None made up: only what you write yourself is drawn.',
+    countAdvice: (have, noun, range) =>
+      (have ? `The dataset has ${images(have)}. ` : '') +
+      `Learning ${noun} usually takes ${range}. Some always come out badly, so draw more than you need and pick.`,
+    own: 'Scenes of your own (optional)',
+    ownHelp: 'One scene per line: who, doing what, where. The style is added for you.',
+    ownPlaceholder: '1girl, solo, red umbrella, rain, city street, night\nno humans, lighthouse, sea, sunset',
+    ownEach: 'Draw each scene',
+    tooMany: (max) => `One batch holds at most ${max} images. Draw several batches instead.`,
+    nothing: 'Nothing to draw yet: enter a number, or write some scenes of your own.',
+    start: (n) => `Draw ${images(n)}`,
+    busyTraining: (project) =>
+      `The project "${project}" is training or waiting to. You can start now; drawing begins when the GPU is free.`,
+    busyDrawing: (project) => `The project "${project}" is drawing. You can start now; drawing begins when the GPU is free.`,
+
+    examplesTitle: 'What will be drawn',
+    examplesCount: (shown, total) => (total > shown ? `The first ${shown} of ${total}` : images(total)),
+    shuffle: 'Other scenes',
+    shuffleTitle: 'Make up new scenes. What you see here is what gets drawn',
+    firstLead: 'The first one, for example',
+    promptLine: 'Drawn from',
+    captionLine: 'Caption for training',
+    captionNote: 'What is in orange is drawn but not in the caption, so the trigger word learns it.',
+
+    stage: {
+      queued: 'Queued',
+      starting: 'Starting',
+      loading: 'Loading the model',
+      drawing: 'Drawing',
+      stopping: 'Stopping after the current image',
+    },
+    loadingNote: 'Takes seconds to minutes, depending on the disk. After that the images come one by one.',
+    drawn: (drawn, total) => `${drawn} / ${images(total)}`,
+    remaining: (duration) => `, about ${duration} left`,
+    firstImage: '; the time left is known after the first one',
+    carryOn: 'You can close this and do something else; drawing goes on.',
+    stop: 'Enough, stop',
+    stopTrial: 'Stop',
+
+    pickEmptyTitle: 'Nothing to pick from yet',
+    pickEmptyBody:
+      'Settle the look and the contents and start drawing: the images then appear here one by one. Pick while it draws; there is no need to wait for the last.',
+    pickEmptyAction: 'Decide what to draw',
+    filters: { all: 'All', undecided: 'Undecided', kept: 'Kept', discarded: 'Discarded' },
+    noFilterMatch: 'No such images.',
+    keep: 'Keep',
+    discard: 'Discard',
+    redraw: 'Redraw',
+    undo: 'Undo',
+    view: 'View large',
+    mark: { kept: 'Kept', discarded: 'Discarded', redraw: 'To redraw', added: 'In the dataset' },
+    keys: { move: 'Move', view: 'View large', close: 'Close', undo: 'Undo' },
+    sendRedraw: (n) => `Redraw ${n}`,
+    sendRedrawTitle:
+      'Draws the same contents again with other seeds; the originals count as discarded. Collect a few first: the model then loads only once',
+    add: (n) => `Add ${n} to the dataset`,
+    addNone: 'Keep some first',
+    added: (added, already) =>
+      (added ? `Added ${images(added)} to the dataset, captioned from their prompts.` : 'These images were already in the dataset.') +
+      (added && already ? ` ${already} more ${already === 1 ? 'was' : 'were'} already there.` : ''),
+    addedAdvice:
+      'A model does not always draw everything in the prompt, so check a few captions. Auto-captioning can write new ones, but accepting its suggestions replaces these.',
+    gotoDataset: 'Go to the dataset',
+    noTriggerAdd: 'No trigger word yet: the captions will be added without one.',
+
+    batchDrawing: (date) => `From ${date}`,
+    batchCount: (n) => images(n),
+    stoppedAt: (drawn, total) => `Stopped after ${drawn} of ${total}`,
+    failedAt: (drawn, total) => `Failed after ${drawn} of ${total}`,
+    someMissing: (n) => `${images(n)} could not be drawn`,
+    crashed: (directory) => `The drawing process exited unexpectedly. See generator.log in ${directory}.`,
+    resume: (n) => `Draw the other ${n}`,
+    retry: (n) => `Try ${n === 1 ? 'it' : `these ${n}`} again`,
+    removeBatch: 'Delete this batch',
+    confirmRemove: (n, waiting) =>
+      `Delete the ${images(n)} of this batch? Those already in the dataset are not affected.` +
+      (waiting ? ` ${waiting} that you kept but have not added yet will be deleted too.` : ''),
+    batchBusy: 'This batch is still being drawn or queued. Stop it first.',
+    redrawBusy: 'Some of these images have yet to be drawn a first time. Try again later.',
+
+    viewer: {
+      position: (index, total) => `${index} / ${total}`,
+      previous: 'Previous',
+      next: 'Next',
+      actual: 'View at actual size',
+      fit: 'Fit to the window',
+      style: 'Style',
+      content: 'Content',
+    },
+  },
+
   tagging: {
     title: 'Auto-caption',
     subtitle: 'A vision model looks at each image and writes its caption. The results are suggestions, saved only once you accept them.',
@@ -306,9 +519,9 @@ const en: Messages = {
     noImages: 'The dataset has no images yet. Import the images to learn from first.',
     gotoDataset: 'Go to dataset',
     torchMissing:
-      'PyTorch is not installed, and training needs it. Its build depends on your graphics card, so it does not come with LoraCraft.',
+      'PyTorch is not installed, and both training and drawing need it. Its build depends on your graphics card, so it does not come with LoraCraft.',
     torchNoGpu: (version) =>
-      `The installed PyTorch ${version} cannot use the graphics card (most likely the default CPU build). Training needs a build with GPU support.`,
+      `The installed PyTorch ${version} cannot use the graphics card (most likely the default CPU build). Training and drawing need a build with GPU support.`,
     torchBroken: 'The installed PyTorch fails to load and needs reinstalling.',
     torchHelp:
       'Find the install source for your graphics card on %s, install it into the Python environment LoraCraft runs in, then restart LoraCraft:',
@@ -403,7 +616,7 @@ const en: Messages = {
 
   monitor: {
     stopping: 'Stopping once the current step is done',
-    queued: 'Queued, waiting for the previous training to finish',
+    queued: 'Queued',
     loadingModel: 'Loading the base model',
     caching: (done, total) => `Preparing images ${done} / ${total}`,
     baseline: 'Generating the before-training baseline',

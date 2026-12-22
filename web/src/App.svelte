@@ -2,6 +2,7 @@
   import { Check, ChevronRight, Languages, Moon, Plus, Settings, SlidersHorizontal, Sun } from '@lucide/svelte'
   import { api, thumbUrl, type Project } from './lib/api'
   import DatasetView from './lib/DatasetView.svelte'
+  import { GENERATE_STEPS, type GenerateStep } from './lib/generation'
   import { GUIDES, countRange } from './lib/guidance'
   import { LOCALES, getLocale, setLocale, t, type Locale } from './lib/i18n/index.svelte'
   import NewProjectDialog from './lib/NewProjectDialog.svelte'
@@ -14,12 +15,13 @@
   const TAB_IDS: TabId[] = ['dataset', 'train', 'results']
 
   let projects = $state<Project[]>([])
-  // The open project and tab live in the URL hash, so a reload lands in the same place.
+  // The open project and tab, and the question of the generation panel, live in the URL hash, so a reload lands in the same place.
   const fromHash = new URLSearchParams(location.hash.slice(1))
   let currentId = $state<number | null>(Number(fromHash.get('project')) || null)
   let tab = $state<TabId>(TAB_IDS.find((t) => t === fromHash.get('tab')) ?? 'dataset')
+  let generating = $state<GenerateStep | null>(GENERATE_STEPS.find((s) => s === fromHash.get('generate')) ?? null)
   $effect(() => {
-    if (currentId !== null) history.replaceState(null, '', `#project=${currentId}&tab=${tab}`)
+    if (currentId !== null) history.replaceState(null, '', `#project=${currentId}&tab=${tab}${generating ? `&generate=${generating}` : ''}`)
   })
   let showNewProject = $state(false)
   let showEditProject = $state(false)
@@ -48,12 +50,25 @@
   const runs = $derived(projectRuns.list ?? []) // of the open project, newest first
   const activeRun = $derived(runs.find((r) => r.status === 'queued' || r.status === 'running') ?? null)
 
+  // Who else has the GPU: what this project starts now waits for them.
+  const gpuUser = $derived.by(() => {
+    const busy = projects.find((p) => p.id !== currentId && (p.active_runs || p.active_generations))
+    return busy ? { kind: busy.active_runs ? ('training' as const) : ('generation' as const), project: busy.name } : null
+  })
+
+  function openProject(id: number) {
+    if (id === currentId) return
+    currentId = id
+    generating = null // the panel was about the other one
+  }
+
   async function refreshProjects() {
     try {
       projects = await api.listProjects()
       loadError = ''
       if (currentId === null || !projects.some((p) => p.id === currentId)) {
         currentId = projects[0]?.id ?? null
+        generating = null
       }
     } catch (error) {
       loadError = String(error)
@@ -92,11 +107,13 @@
       {
         id: 'dataset' as TabId,
         label: m.stages.dataset,
-        status: count
-          ? m.datasetCount(count, uncaptioned, count < GUIDES[current.kind].min)
-          : m.datasetEmpty(countRange(current.kind)),
+        status: current.active_generations
+          ? m.datasetDrawing(count)
+          : count
+            ? m.datasetCount(count, uncaptioned, count < GUIDES[current.kind].min)
+            : m.datasetEmpty(countRange(current.kind)),
         done: count >= GUIDES[current.kind].min && uncaptioned === 0,
-        live: false,
+        live: !!current.active_generations,
       },
       { id: 'train' as TabId, label: m.stages.train, status: train, done: finished.length > 0 && !activeRun, live: !!activeRun },
       {
@@ -129,7 +146,7 @@
     </div>
     <div class="projects">
       {#each projects as project (project.id)}
-        <button class="project" class:active={project.id === currentId} onclick={() => (currentId = project.id)}>
+        <button class="project" class:active={project.id === currentId} onclick={() => openProject(project.id)}>
           {#if project.cover_image_id}
             <img src={thumbUrl(project.cover_image_id)} alt="" />
           {:else}
@@ -139,7 +156,9 @@
             <span class="name">{project.name}</span>
             <span class="meta num">{t().app.projectMeta(t().common.kinds[project.kind], project.image_count ?? 0)}</span>
           </span>
-          {#if project.active_runs}<span class="live-dot" title={t().app.training}></span>{/if}
+          {#if project.active_runs || project.active_generations}
+            <span class="live-dot" title={project.active_runs ? t().app.training : t().app.drawing}></span>
+          {/if}
         </button>
       {:else}
         <p class="empty muted">{t().app.noProjects}</p>
@@ -192,7 +211,7 @@
             {#if index}<ChevronRight class="arrow" aria-hidden="true" />{/if}
             <button class="stage" class:active={tab === step.id} aria-current={tab === step.id} onclick={() => (tab = step.id)}>
               <span class="bullet" class:done={step.done} class:live={step.live}>
-                {#if step.done}<Check />{:else}{index + 1}{/if}
+                {#if step.done && !step.live}<Check />{:else}{index + 1}{/if}
               </span>
               <span class="text">
                 <span class="stage-name">{step.label}</span>
@@ -205,7 +224,13 @@
 
       {#if tab === 'dataset'}
         {#key current.id}
-          <DatasetView project={current} onchange={refreshProjects} />
+          <DatasetView
+            project={current}
+            {gpuUser}
+            bind:generating
+            onchange={refreshProjects}
+            onprojectsettings={() => (showEditProject = true)}
+          />
         {/key}
       {:else if tab === 'train'}
         {#key current.id}
@@ -237,7 +262,7 @@
     onsave={async (project) => {
       showNewProject = false
       await refreshProjects()
-      currentId = project.id
+      openProject(project.id)
       tab = 'dataset'
     }}
   />
@@ -254,6 +279,7 @@
     ondelete={async () => {
       showEditProject = false
       currentId = null
+      generating = null
       await refreshProjects()
     }}
   />

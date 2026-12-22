@@ -1,14 +1,30 @@
 <script lang="ts">
-  import { Check, ImagePlus, Sparkles, Trash2, X } from '@lucide/svelte'
-  import { api, errorText, splitTags, thumbUrl, type DatasetImage, type ImportResult, type Project } from './api'
+  import { Brush, Check, ImagePlus, Sparkles, Trash2, X } from '@lucide/svelte'
+  import { api, errorText, generationApi, splitTags, thumbUrl, type DatasetImage, type ImportResult, type Project } from './api'
   import { SMALL_SIDE, countRange, kindNoun, kindTips } from './guidance'
   import { around, t } from './i18n/index.svelte'
   import DatasetFilters from './DatasetFilters.svelte'
   import DatasetInspector from './DatasetInspector.svelte'
+  import GeneratePanel from './GeneratePanel.svelte'
+  import { tally, type GenerateStep } from './generation'
   import ImportPanel from './ImportPanel.svelte'
   import TaggingPanel from './TaggingPanel.svelte'
 
-  let { project, onchange }: { project: Project; onchange: () => void } = $props()
+  let {
+    project,
+    gpuUser,
+    generating = $bindable(),
+    onchange,
+    onprojectsettings,
+  }: {
+    project: Project
+    /** Another project that is using the GPU or waiting for it. */
+    gpuUser: { kind: 'training' | 'generation'; project: string } | null
+    /** Which question of the generation panel is open, or null. The page's address holds it. */
+    generating: GenerateStep | null
+    onchange: () => void
+    onprojectsettings: () => void
+  } = $props()
 
   let images = $state<DatasetImage[]>([])
   let selected = $state(new Set<number>())
@@ -22,6 +38,7 @@
   let dragging = $state(false)
   let showImport = $state(false)
   let showTagging = $state(false)
+  const covered = $derived(showTagging || generating !== null) // by a panel with keys of its own
 
   const isSmall = (image: DatasetImage) => Math.min(image.width, image.height) < SMALL_SIDE
 
@@ -92,7 +109,7 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
-    if (showTagging || (event.target as HTMLElement).matches('input, textarea, select')) return
+    if (covered || (event.target as HTMLElement).matches('input, textarea, select')) return
     if ((event.ctrlKey || event.metaKey) && event.key === 'a') {
       event.preventDefault()
       selected = new Set(visible.map((i) => i.id))
@@ -137,11 +154,38 @@
   // Images copied anywhere (a screenshot, "copy image" in a browser, files in the file manager) come in with Ctrl+V.
   function onPaste(event: ClipboardEvent) {
     // In a text box, paste means text, even when the clipboard also carries a picture of it (as from a spreadsheet).
-    if (showTagging || (event.target as HTMLElement).matches('input, textarea, select')) return
+    if (covered || (event.target as HTMLElement).matches('input, textarea, select')) return
     const files = [...(event.clipboardData?.files ?? [])]
     if (!files.length) return
     event.preventDefault()
     upload(files)
+  }
+
+  // --- Images drawn by a model ---
+
+  // Pictures waiting for a decision, or kept and not added yet: looked up when the panel is closed
+  // and nothing is being drawn, since that is when they may have changed.
+  let toPick = $state(0)
+  const drawing = $derived(!!project.active_generations)
+  $effect(() => {
+    if (generating !== null || drawing) return
+    generationApi
+      .candidates(project.id)
+      .then((candidates) => {
+        const counts = tally(candidates, new Set())
+        toPick = counts.undecided + counts.kept
+      })
+      .catch(() => {}) // only a hint on a button
+  })
+
+  const openGenerate = () => (generating = drawing || toPick ? 'pick' : 'look')
+
+  function reportGenerated(added: DatasetImage[]) {
+    const known = new Set(images.map((i) => i.id))
+    images = [...images, ...added.filter((i) => !known.has(i.id))]
+    selected = new Set(added.map((i) => i.id))
+    message = ''
+    onchange()
   }
 
   function deleteSelected() {
@@ -177,90 +221,100 @@
 <svelte:window onkeydown={onKeydown} onpaste={onPaste} />
 
 <div class="dataset">
-  <!-- Left: what is in the captions, and what needs attention -->
-  <DatasetFilters
-    imageCount={images.length}
-    {tagCounts}
-    {uncaptionedCount}
-    {smallCount}
-    {filterTags}
-    {filterProblem}
-    ontoggletag={toggleFilterTag}
-    onfilterproblem={(problem) => (filterProblem = problem)}
-  />
+  <div class="behind" inert={covered}>
+    <!-- Left: what is in the captions, and what needs attention -->
+    <DatasetFilters
+      imageCount={images.length}
+      {tagCounts}
+      {uncaptionedCount}
+      {smallCount}
+      {filterTags}
+      {filterProblem}
+      ontoggletag={toggleFilterTag}
+      onfilterproblem={(problem) => (filterProblem = problem)}
+    />
 
-  <!-- Centre: the images -->
-  <section class="grid-area">
-    <div class="toolbar">
-      <span class="count num">
-        {t().dataset.shown(visible.length, images.length)}{#if selected.size}{t().common.comma}<b>{t().dataset.selected(selected.size)}</b>{/if}
-      </span>
-      {#if filterTags.length || filterProblem}
-        <button class="btn btn-xs btn-soft" onclick={() => ((filterTags = []), (filterProblem = ''))}><X />{t().dataset.clearFilter}</button>
-      {/if}
-      <span class="notice-text" class:error={!busy && failed}>{busy || message}</span>
-      <span class="spacer"></span>
-      <input class="range range-xs size" type="range" min="96" max="320" step="8" bind:value={thumbSize} title={t().dataset.thumbSize} />
-      {#if selected.size}
-        <button class="btn btn-sm btn-ghost text-error" onclick={deleteSelected}><Trash2 />{t().common.delete}</button>
-      {/if}
-      <button class="btn btn-sm" disabled={!images.length} onclick={() => (showTagging = true)}><Sparkles />{t().dataset.autoCaption}</button>
-      <button class="btn btn-sm btn-primary" onclick={() => (showImport = !showImport)}><ImagePlus />{t().dataset.addImages}</button>
-    </div>
-
-    <ImportPanel open={showImport} busy={!!busy} onupload={upload} onimportfolder={importFromFolder} />
-
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
-      class="thumbs"
-      class:dragging
-      style:--thumb="{thumbSize}px"
-      ondragover={(e) => (e.preventDefault(), (dragging = true))}
-      ondragleave={() => (dragging = false)}
-      ondrop={onDrop}
-    >
-      {#each visible as image (image.id)}
-        <button class="cell" class:selected={selected.has(image.id)} onclick={(e) => clickImage(e, image)}>
-          <img src={thumbUrl(image.id)} alt={image.filename} loading="lazy" draggable="false" />
-          {#if selected.has(image.id)}<span class="tick"><Check /></span>{/if}
-          {#if !image.caption}<span class="flag">{t().dataset.uncaptioned}</span>{/if}
+    <!-- Centre: the images -->
+    <section class="grid-area">
+      <div class="toolbar">
+        <span class="count num">
+          {t().dataset.shown(visible.length, images.length)}{#if selected.size}{t().common.comma}<b>{t().dataset.selected(selected.size)}</b>{/if}
+        </span>
+        {#if filterTags.length || filterProblem}
+          <button class="btn btn-xs btn-soft" onclick={() => ((filterTags = []), (filterProblem = ''))}><X />{t().dataset.clearFilter}</button>
+        {/if}
+        <span class="notice-text" class:error={!busy && failed}>{busy || message}</span>
+        <span class="spacer"></span>
+        <input class="range range-xs size" type="range" min="96" max="320" step="8" bind:value={thumbSize} title={t().dataset.thumbSize} />
+        {#if selected.size}
+          <button class="btn btn-sm btn-ghost btn-square text-error" title={t().dataset.deleteSelected} onclick={deleteSelected}><Trash2 /></button>
+        {/if}
+        <button class="btn btn-sm" disabled={!images.length} onclick={() => (showTagging = true)}><Sparkles />{t().dataset.autoCaption}</button>
+        <button class="btn btn-sm" title={t().generate.entryTitle} onclick={openGenerate}>
+          {#if drawing}<span class="loading loading-spinner loading-xs"></span>{t().generate.entryDrawing}
+          {:else}<Brush />{toPick ? t().generate.entryWaiting(toPick) : t().generate.entry}{/if}
         </button>
-      {:else}
-        <div class="empty">
-          {#if images.length}
-            <p class="muted">{t().dataset.noFilterMatch}</p>
-          {:else}
-            <ImagePlus class="big-icon" />
-            {@const [before, after] = around(t().dataset.guideLead(noun))}
-            <h2>{t().dataset.dropHere}</h2>
-            <p class="muted">{t().dataset.dropHelp}</p>
-            <div class="guide">
-              <p class="guide-lead">{before}<b class="num">{countRange(project.kind)}</b>{after}</p>
-              <ul>
-                {#each tips as tip (tip)}<li>{tip}</li>{/each}
-              </ul>
-            </div>
-          {/if}
-        </div>
-      {/each}
-    </div>
-  </section>
+        <button class="btn btn-sm btn-primary" onclick={() => (showImport = !showImport)}><ImagePlus />{t().dataset.addImages}</button>
+      </div>
 
-  <!-- Right: the selection -->
-  <DatasetInspector
-    {project}
-    {images}
-    {selectedImages}
-    {tagCounts}
-    {uncaptionedCount}
-    {smallCount}
-    {filterTags}
-    ontoggletag={toggleFilterTag}
-    onfilterproblem={(problem) => (filterProblem = problem)}
-    onedittags={editTags}
-    onsetcaption={setCaption}
-    onaddtrigger={addTriggerToAll}
-  />
+      <ImportPanel open={showImport} busy={!!busy} onupload={upload} onimportfolder={importFromFolder} />
+
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div
+        class="thumbs"
+        class:dragging
+        style:--thumb="{thumbSize}px"
+        ondragover={(e) => (e.preventDefault(), (dragging = true))}
+        ondragleave={() => (dragging = false)}
+        ondrop={onDrop}
+      >
+        {#each visible as image (image.id)}
+          <button class="cell" class:selected={selected.has(image.id)} onclick={(e) => clickImage(e, image)}>
+            <img src={thumbUrl(image.id)} alt={image.filename} loading="lazy" draggable="false" />
+            {#if selected.has(image.id)}<span class="tick"><Check /></span>{/if}
+            {#if !image.caption}<span class="flag">{t().dataset.uncaptioned}</span>{/if}
+          </button>
+        {:else}
+          <div class="empty">
+            {#if images.length}
+              <p class="muted">{t().dataset.noFilterMatch}</p>
+            {:else}
+              <ImagePlus class="big-icon" />
+              {@const [before, after] = around(t().dataset.guideLead(noun))}
+              <h2>{t().dataset.dropHere}</h2>
+              <p class="muted">{t().dataset.dropHelp}</p>
+              <div class="alternative">
+                <p><strong>{t().generate.emptyLead}</strong> {t().generate.emptyBody}</p>
+                <button class="btn btn-soft" onclick={openGenerate}><Brush />{t().generate.emptyAction}</button>
+              </div>
+              <div class="guide">
+                <p class="guide-lead">{before}<b class="num">{countRange(project.kind)}</b>{after}</p>
+                <ul>
+                  {#each tips as tip (tip)}<li>{tip}</li>{/each}
+                </ul>
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    </section>
+
+    <!-- Right: the selection -->
+    <DatasetInspector
+      {project}
+      {images}
+      {selectedImages}
+      {tagCounts}
+      {uncaptionedCount}
+      {smallCount}
+      {filterTags}
+      ontoggletag={toggleFilterTag}
+      onfilterproblem={(problem) => (filterProblem = problem)}
+      onedittags={editTags}
+      onsetcaption={setCaption}
+      onaddtrigger={addTriggerToAll}
+    />
+  </div>
 
   {#if showTagging}
     <TaggingPanel
@@ -271,15 +325,29 @@
       onaccepted={applyUpdates}
     />
   {/if}
+  {#if generating !== null}
+    <GeneratePanel
+      {project}
+      {gpuUser}
+      imageCount={images.length}
+      bind:step={generating}
+      onclose={() => (generating = null)}
+      onadded={reportGenerated}
+      {onprojectsettings}
+    />
+  {/if}
 </div>
 
 <style>
   .dataset {
     position: relative;
     flex: 1;
+    min-height: 0;
+  }
+  .behind {
+    height: 100%;
     display: grid;
     grid-template-columns: 232px 1fr 328px;
-    min-height: 0;
   }
   section {
     min-height: 0;
@@ -290,6 +358,7 @@
 
   .grid-area {
     background: var(--bg);
+    container-type: inline-size;
   }
   .toolbar {
     display: flex;
@@ -297,7 +366,15 @@
     gap: var(--space-2);
     padding: var(--space-2) var(--space-4);
     flex: none;
-    height: 52px;
+    min-height: 52px;
+  }
+  @container (max-width: 560px) {
+    .toolbar {
+      flex-wrap: wrap;
+    }
+  }
+  .count {
+    white-space: nowrap;
   }
   .count b {
     color: var(--accent);
@@ -315,6 +392,7 @@
   }
   .size {
     width: 96px;
+    min-width: 40px;
   }
 
   .thumbs {
@@ -408,6 +486,20 @@
     font-size: var(--text-xl);
   }
 
+  .alternative {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: 460px;
+    margin-top: var(--space-4);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border);
+    color: var(--text-2);
+  }
+  .alternative strong {
+    color: var(--text);
+  }
   .guide {
     max-width: 460px;
     margin-top: var(--space-4);

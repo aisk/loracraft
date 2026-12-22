@@ -196,6 +196,9 @@ label:has(input[type='checkbox'], input[type='radio']) {
 .checkbox {
   border-color: var(--text-3);
 }
+.radio {
+  border: 1px solid var(--text-3);
+}
 .range {
   --range-bg: var(--surface-2);
 }

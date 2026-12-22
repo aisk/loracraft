@@ -11,6 +11,8 @@ export interface Project {
   run_count?: number
   uncaptioned_count?: number
   active_runs?: number
+  /** Batches of images being drawn or waiting to be. */
+  active_generations?: number
   cover_image_id?: number | null
 }
 
@@ -42,7 +44,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 /**
  * An error ready to show. `conflict` replaces the server's text for HTTP 409, which the server
- * sends when something is still training: the client knows the situation and can say it in the
+ * sends when something is still training or being drawn: the client knows the situation and can say it in the
  * user's language.
  */
 export function errorText(error: unknown, conflict?: string): string {
@@ -186,6 +188,17 @@ export interface Run {
   samples: string[]
   /** Ended early with its state saved: training can carry on from where it stopped. */
   resumable: boolean
+  /** While queued: what has the GPU before it, in order. */
+  ahead: QueuedJob[]
+}
+
+/** A training or a batch of images that is on the GPU, or gets it earlier. Possibly another project's. */
+export interface QueuedJob {
+  kind: 'training' | 'generation'
+  id: number
+  project_id: number
+  project_name: string
+  status: 'queued' | 'running'
 }
 
 export interface RunEvent {
@@ -334,3 +347,128 @@ export const taggingApi = {
     request<DatasetImage[]>('/tagging/accept', json('POST', { image_ids: imageIds, captions })),
   discard: (imageIds: number[]) => request<unknown>('/tagging/discard', json('POST', { image_ids: imageIds })),
 }
+
+// --- Drawing a dataset with another model ---
+
+/** The model to draw with. Mirrors LocalSource in src/loracraft/generator/config.py. */
+export interface GenerationSource {
+  kind: 'local'
+  architecture: Architecture
+  base_model: string
+  vae: string | null
+  text_encoder: string | null
+  prediction_type: 'epsilon' | 'v_prediction'
+  zero_terminal_snr: boolean
+}
+
+export interface GenerationSampling {
+  /** SDXL only; Anima has one of its own. */
+  sampler: 'euler_a' | 'dpmpp_2m_karras' | 'euler'
+  steps: number
+  cfg_scale: number
+}
+
+export type ScenePreset = 'varied' | 'character'
+export type SceneDirection = 'any' | 'everyday' | 'fantasy' | 'scifi' | 'nature'
+
+/** What to draw. Mirrors GenerationIn in src/loracraft/server/generation.py. */
+export interface GenerationRequest {
+  /** trial: the same few images once per style, to compare; full: candidates for the dataset. */
+  purpose: 'trial' | 'full'
+  source: GenerationSource | null
+  sampling: GenerationSampling
+  styles: string[]
+  negative: string
+  /** null: what suits the kind of project. */
+  preset: ScenePreset | null
+  direction: SceneDirection
+  count: number
+  own_prompts: string[]
+  images_per_prompt: number
+  fixed_tags: string[]
+  /** null: a new one. */
+  seed: number | null
+}
+
+export type GenerationWarning =
+  | 'subject_in_style'
+  | 'single_character'
+  | 'not_described'
+  | 'subject_not_counted'
+  | 'no_trigger'
+
+export interface GenerationPreview {
+  total: number
+  seed: number
+  warnings: GenerationWarning[]
+  images: { style: string; content: string; prompt: string; caption: string; width: number; height: number; seed: number }[]
+}
+
+export interface GenerationBatch {
+  id: number
+  project_id: number
+  purpose: 'trial' | 'full'
+  status: RunStatus
+  request: GenerationRequest
+  created_at: string
+  num_images: number
+  num_drawn: number
+  phase: 'loading_model' | 'drawing' | null
+  /** May be null for a batch that failed: its process ended without saying why. */
+  error: string | null
+  seconds_per_image: number | null
+  /** Only while it is running and has drawn something. */
+  eta_seconds: number | null
+  resumable: boolean
+  ahead: QueuedJob[]
+  directory: string
+}
+
+export type Decision = '' | 'kept' | 'discarded'
+
+export interface GeneratedImage {
+  id: number
+  batch_id: number
+  index: number
+  style: string
+  content: string
+  /** Its caption in the dataset, but for the trigger word. */
+  caption: string
+  width: number
+  height: number
+  seed: number
+  decision: Decision
+  /** The dataset image it became. */
+  image_id: number | null
+  state: 'ready' | 'pending' | 'missing'
+  error: string | null
+}
+
+export const generationApi = {
+  /** What to start from; with `baseModel`, what suits that model. */
+  draft: (projectId: number, baseModel = '') =>
+    request<{ request: GenerationRequest; problems: string[] }>(
+      `/projects/${projectId}/generations/draft?base_model=${encodeURIComponent(baseModel)}`,
+    ),
+  preview: (projectId: number, body: GenerationRequest) =>
+    request<GenerationPreview>(`/projects/${projectId}/generations/preview`, json('POST', body)),
+  create: (projectId: number, body: GenerationRequest) =>
+    request<GenerationBatch>(`/projects/${projectId}/generations`, json('POST', body)),
+  list: (projectId: number) => request<GenerationBatch[]>(`/projects/${projectId}/generations`),
+  get: (batchId: number) => request<GenerationBatch & { images: GeneratedImage[] }>(`/generations/${batchId}`),
+  stop: (batchId: number) => request<{ ok: boolean }>(`/generations/${batchId}/stop`, { method: 'POST' }),
+  resume: (batchId: number) => request<GenerationBatch>(`/generations/${batchId}/resume`, { method: 'POST' }),
+  remove: (batchId: number) => request<{ ok: boolean }>(`/generations/${batchId}`, { method: 'DELETE' }),
+  /** The images of all the project's full batches, oldest first. */
+  candidates: (projectId: number) => request<GeneratedImage[]>(`/projects/${projectId}/generations/images`),
+  decide: (projectId: number, imageIds: number[], decision: Decision) =>
+    request<{ ok: boolean }>(`/projects/${projectId}/generations/decide`, json('POST', { image_ids: imageIds, decision })),
+  /** Copies the kept images into the dataset. */
+  add: (projectId: number) =>
+    request<{ added: DatasetImage[]; already_there: DatasetImage[] }>(`/projects/${projectId}/generations/add`, { method: 'POST' }),
+  redraw: (projectId: number, imageIds: number[]) =>
+    request<GenerationBatch[]>(`/projects/${projectId}/generations/redraw`, json('POST', { image_ids: imageIds })),
+}
+
+export const generatedThumbUrl = (id: number) => `/api/generated/${id}/thumb`
+export const generatedFileUrl = (id: number) => `/api/generated/${id}/file`

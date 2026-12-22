@@ -2,6 +2,7 @@
   import { Images, Square } from '@lucide/svelte'
   import { formatDuration, parseSampleName, runApi, sampleUrl, type Run } from './api'
   import { t } from './i18n/index.svelte'
+  import { waitText } from './waiting'
 
   let { run }: { run: Run } = $props()
 
@@ -123,6 +124,8 @@
       <p class="muted num">
         {#if p.total_steps}
           {t().monitor.steps(p.step, p.total_steps)}{#if remaining !== null && p.step > 0}{t().monitor.remaining(formatDuration(remaining))}{/if}
+        {:else if run.status === 'queued'}
+          {waitText(run.ahead, run.project_id)}
         {:else}
           {t().monitor.runLine(run.name, run.num_images)}
         {/if}

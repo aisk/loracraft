@@ -1,4 +1,4 @@
-<!-- Which base model to train on, the parts Anima needs besides it, and where to look for them. -->
+<!-- Which base model to train on or draw with, the parts Anima needs besides it, and where to look for them. -->
 <script lang="ts">
   import type { BaseModel, ModelFile, TrainSettings } from './api'
   import { t } from './i18n/index.svelte'
@@ -7,6 +7,8 @@
 
   let {
     settings,
+    vPredictionHelp,
+    turboHelp,
     models,
     textEncoders,
     vaes,
@@ -17,7 +19,10 @@
     onpick,
     onadddir,
   }: {
-    settings: TrainSettings
+    settings: Pick<TrainSettings, 'architecture' | 'base_model' | 'text_encoder' | 'vae'>
+    /** What it means here that the model is a v-prediction, or a turbo one. */
+    vPredictionHelp: string
+    turboHelp: string
     models: BaseModel[]
     textEncoders: ModelFile[]
     vaes: ModelFile[]
@@ -48,7 +53,7 @@
     {/each}
   </select>
   {#if selected?.v_prediction}
-    <p class="help">{t().setup.vPrediction}</p>
+    <p class="help">{vPredictionHelp}</p>
   {/if}
   {#if anima}
     <p class="help">{t().setup.animaParts}</p>
@@ -75,7 +80,7 @@
       </label>
     </div>
     {#if turbo}
-      <p class="help">{t().setup.animaTurbo}</p>
+      <p class="help">{turboHelp}</p>
     {/if}
   {/if}
 {/if}

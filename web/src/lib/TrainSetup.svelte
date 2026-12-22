@@ -17,6 +17,7 @@
   import { countAdvice } from './guidance'
   import { around, t } from './i18n/index.svelte'
   import ModelPicker from './ModelPicker.svelte'
+  import TorchNotice from './TorchNotice.svelte'
   import { CAPACITIES, SAMPLING, samplingFor, SIZES, switchModel } from './trainSettings'
 
   let {
@@ -145,8 +146,6 @@
       starting = false
     }
   }
-
-  const torchHelp = $derived(around(t().setup.torchHelp))
 </script>
 
 <div class="setup">
@@ -158,29 +157,15 @@
       </div>
     {/if}
 
-    {#if trainer && !trainer.ready}
-      <div class="notice column">
-        {#if trainer.problem === 'missing'}
-          <p>{t().setup.torchMissing}</p>
-        {:else if trainer.problem === 'no_gpu'}
-          <p>{t().setup.torchNoGpu(trainer.torch_version)}</p>
-        {:else}
-          <p>{t().setup.torchBroken}</p>
-        {/if}
-        <p class="help">
-          {torchHelp[0]}<a class="link" href="https://pytorch.org/get-started/locally/" target="_blank" rel="noreferrer">pytorch.org</a>{torchHelp[1]}
-        </p>
-        <code class="mono command">
-          "{trainer.python}" -m pip install torch --index-url &lt;{t().setup.installSource}&gt;{trainer.problem === 'missing' ? '' : ' --force-reinstall'}
-        </code>
-      </div>
-    {/if}
+    {#if trainer && !trainer.ready}<TorchNotice {trainer} />{/if}
 
     <section>
       <h2>{t().setup.modelTitle}</h2>
       <p class="help">{t().setup.modelHelp}</p>
       <ModelPicker
         {settings}
+        vPredictionHelp={t().setup.vPrediction}
+        turboHelp={t().setup.animaTurbo}
         {models}
         {textEncoders}
         {vaes}
@@ -324,10 +309,6 @@
   .wide {
     flex: 1;
   }
-  .mono {
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-  }
   .short {
     width: 88px;
   }
@@ -385,15 +366,6 @@
   }
   .notice p {
     margin: 0;
-  }
-  .notice.column {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-2);
-  }
-  .command {
-    overflow-wrap: anywhere;
-    user-select: all;
   }
 
   aside {
