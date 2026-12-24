@@ -87,7 +87,7 @@ def up(_args) -> int:
 def api(args) -> int:
     body = None
     if args.body_file:
-        with open(args.body_file, encoding="utf-8") as f:
+        with open(args.body_file, encoding="utf-8-sig") as f:
             body = json.load(f)
     elif args.body is not None:
         body = json.loads(args.body)
@@ -178,6 +178,9 @@ def wait_generation(args) -> int:
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        # Piped output is in the ANSI code page on Windows, which lacks many characters that captions have.
+        stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(prog="lc.py", description="Talk to a running LoraCraft.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("up").set_defaults(func=up)
